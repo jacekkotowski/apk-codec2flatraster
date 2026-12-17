@@ -31,7 +31,7 @@ final class Landmarks implements java.io.Closeable {
     private byte[] rgba = new byte[0];
 
     /** Points of one frame in picture fractions (x, y in 0..1): face = 60 floats, body = 16 floats; null when not found. */
-    static final class Result { float[] face, body; byte[] mask; int mw, mh; /* person mask at the size given to the models: 1 = person */ String maskNote = "pose model gave no mask"; byte[] grey; int gw, gh; /* 80 wide grey picture of the frame (the background shift) */ }
+    static final class Result { float[] face, body; byte[] mask; int mw, mh; /* person mask at the size given to the models: 1 = person */ String maskNote = "pose model gave no mask"; byte[] grey; int gw, gh; /* 80 wide grey picture of the frame (the background shift) */ byte[] rgba; int ow, oh; /* the frame as the models saw it, key frames only (the face picture) */ }
 
     Landmarks(Context ctx) {
         this.ctx = ctx;
@@ -69,7 +69,7 @@ final class Landmarks implements java.io.Closeable {
             r.body = new float[PuppetDraw.BODY * 2];
             for (int i = 0; i < PuppetDraw.BODY; i++) { NormalizedLandmark q = l.get(PuppetDraw.BODY_IDX[i]); r.body[2 * i] = q.x(); r.body[2 * i + 1] = q.y(); }
         }
-        if (wantMask) addMask(r, mp);
+        if (wantMask) { addMask(r, mp); r.rgba = rgba.clone(); r.ow = ow; r.oh = oh; }
         return r;
     }
 

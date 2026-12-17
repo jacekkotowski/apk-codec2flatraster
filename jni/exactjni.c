@@ -110,3 +110,16 @@ JNIEXPORT jint JNICALL X(decode)(JNIEnv *e, jclass c, jlong h, jboolean key, jby
     (*e)->ReleaseByteArrayElements(e, data, d, JNI_ABORT);
     return r;
 }
+
+/* Codes any map of palette indexes as a key picture (the Puppet face picture, 0.31): lab w*h bytes < k, pal 3*k bytes. Returns the length, or -1. */
+JNIEXPORT jint JNICALL X(encodeMap)(JNIEnv *e, jclass c, jbyteArray lab, jbyteArray pal, jint k, jint w, jint h, jbyteArray out) {
+    if (!lab || !pal || !out || w < 1 || h < 1 || k < 1 || k > FLATCODE_MAX_COLORS) return -1;
+    if ((*e)->GetArrayLength(e, lab) < w * h || (*e)->GetArrayLength(e, pal) < 3 * k) return -1;
+    jbyte *l = (*e)->GetByteArrayElements(e, lab, NULL), *p = (*e)->GetByteArrayElements(e, pal, NULL), *o = (*e)->GetByteArrayElements(e, out, NULL);
+    int r = -1;
+    if (l && p && o) r = flatcode_encode_key((const uint8_t *)l, w, h, (const uint8_t *)p, k, (uint8_t *)o, (*e)->GetArrayLength(e, out));
+    if (o) (*e)->ReleaseByteArrayElements(e, out, o, r < 0 ? JNI_ABORT : 0);
+    if (p) (*e)->ReleaseByteArrayElements(e, pal, p, JNI_ABORT);
+    if (l) (*e)->ReleaseByteArrayElements(e, lab, l, JNI_ABORT);
+    return r;
+}

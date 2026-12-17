@@ -1,9 +1,10 @@
 # FlatRaster plan
 
-Last updated: 2026-12-17 (0.30: Puppet warp by a triangle mesh; next: face picture, then face album, `PLAN-puppet-next.md` section 2b)
+Last updated: 2026-12-17 (0.31: Puppet face picture; 0.30: triangle mesh; next: face album, `PLAN-puppet-next.md` section 2b)
 
 ## Start here
 
+- **0.31 (2026-12-17): face picture.** `FacePicture`: at each key picture the recorder sends a FACE packet (type 6, after the key's first POINTS packet): the models' frame turned and scaled so the eye centres sit at fixed places of a 48 x 60 canvas (eye distance 20), smoothed (5 x 5 bilateral), 12 colours of its own (k-means), 3 x 3 majority, outside the head outline one more colour, coded by the Exact coder (`Exact.encodeMap`, new native). The player pastes it into the key picture once (`PuppetPlayback`), soft edge, only inside pixels count (no dark rim). Placed by the face points as decoded, so both sides agree to the bit. Same codec 6; 0.30 skips the FACE packet. Tests in `tests/PuppetTest.java` (eyes show, nothing changes away from the head, no dark rim, repeatable, through a file); `tests/run.sh` passes. Measured (`tools/face/run.sh`, section "0.31"). **Not seen on a phone; started on the owner's word before the 0.30 phone test.** Phone test: (1) is the face recognisable now? (2) the 0.30 points (head turns, head does not bob); (3) the status line shows "face picture N B"; (4) any pause when a key picture is made (the face picture takes about 25 ms on a computer, more on a phone). Open: a straight edge across the forehead where the face picture ends; at 320 x 240 the face picture is softer than the picture (canvas 48 wide, face about 70); either could be tuned after the phone test.
 - **0.30 (2026-12-17): triangle mesh warp.** `PuppetDraw.field`: Delaunay triangles over the present points (face, body, head anchors), each pixel moved by its triangle's corners (barycentric), outside the triangles the movement of the nearest outline point, then the same fade (R1, R2) and limit (MAXMOVE) as before; head anchors fitted on `PuppetDraw.SKULL` only (eye corners, brows, nose, sides, chin less the mouth opening). Same format and bytes as 0.29. Tests in `tests/PuppetTest.java` (Delaunay properties, no pixel moves further than the points, an opening mouth moves nothing above the nose, closed lips); `tests/run.sh` passes. Measured on real frames (`tools/mesh/run.sh`, section "0.30" below). **Not seen on a phone.** Phone test: (1) turn and move the head: does the face move whole, without tears? (2) talk: does the top of the head stay still? (3) anything new that looks wrong. Agreed order with the owner (2026-12-17): 0.30 mesh, then 0.31 face picture, then 0.32 face album (`PLAN-puppet-next.md` 2b), each tested on the phone before the next.
 - **0.29 (2026-11-18): ideas 1 and 2 of `PLAN-puppet-next.md`, plus lips.** Background follows the camera (`ShiftEstimator`, third object of the point coder, `PuppetDraw.shift`), smooth playback with interpolation at 12 frames a second and a 0.6 s cross-fade between key pictures (`PuppetPlayback`, which `Player` now uses for Puppet files), setting "Lip movement when playing" (`PuppetDraw.lipGain`, default x1.6). Puppet is codec 6 (0.19 to 0.28 files refused). Tests: shift found exactly on a synthetic shifted texture with a moving person, a flat picture does not wander, shift/lip-gain/interpolation/no jump at a key/cross-fade in `tests/PuppetTest.java`; `tests/run.sh` passes. **Not seen on a phone.** Phone test list: (1) walk or turn the phone while recording: does the background follow, is the person left alone? (2) a long recording with Full picture every 5 s: is the change between keys smooth now? (3) talk with Pictures per second 5 and Lip movement Stronger: are the lips readable? (4) speed: two models plus the shift search per picture. Idea 3 onwards of `PLAN-puppet-next.md` (vector shapes, vector face, face patch) remain for later.
 - **Puppet: state and ideas for later are in [`PLAN-puppet-next.md`](PLAN-puppet-next.md)** (written 2026-11-18 at the owner's request: background that follows the camera, cross-fade between key pictures, vector shapes for the background, vector face, lips, face patch, smoothing, radio; with estimates marked as such and the order the owner will decide). Current version 0.29 (end of the week 2026-11-18; the next idea the owner asked for is the ink-and-watercolour background, section 2a).
@@ -95,6 +96,24 @@ Last updated: 2026-12-17 (0.30: Puppet warp by a triangle mesh; next: face pictu
 - 0.11, the owner's exact idea: a brand-new palette every picture, each new colour shown as the nearest colour of the previous picture if within a threshold. Borders 0.92 to 0.99x ideal. Stream at threshold 16 (and 28): still 1.91 (1.91), drift 3.71 (3.91), soft moving 3.61 (3.45), light change 3.60 (3.51) kbps, against 1.45, 3.30, 3.03, 3.33 with locked colours. A fresh palette lands slightly differently on each noisy picture, which moves borders a little every time.
 
 None of this is measured on real footage yet. Next measurement: the same tests on clips from the phone.
+
+## 0.31: face picture (2026-12-17)
+
+Why: in the key picture the filter's 8 colours are spent on the whole scene, so the face gets one or two flat colours and loses eyes, brows and mouth (seen on the clip at both 160 x 120 and 320 x 240). Recognition lives in the face's shading and its few features, so the face gets its own small picture with its own colours.
+
+Pass rule set before measuring: at most 500 bytes per key picture, and the error in the head outline at least 25% lower than the key picture's, at both picture sizes; then shown to the owner.
+
+Prototype (`tools/face/face.py`), real filter for the key (`KeyDump`), clip of `tools/mesh`, mean absolute error 0 to 255 in the head outline, key frame 43 (frames 100, 150, 200 agree):
+
+| | 160 x 120 | 320 x 240 |
+|-|-|-|
+| key picture as now (8 colours) | 13.3 | 13.1 |
+| face picture ED 16 (38 x 48), K 8 | 9.4, 181 B | 8.5, 187 B |
+| face picture ED 20 (48 x 60), K 8 | 9.9, 228 B | 8.7, 243 B |
+| face picture ED 20 (48 x 60), K 12 | 9.4, 287 B | 8.2, 297 B |
+| face picture ED 24 (58 x 72), K 16 | 9.2, 426 B | 7.7, 422 B |
+
+Chosen: ED 20, K 12 (passes: 280 to 320 bytes, 29 to 45% lower on the four frames). The app's `FacePicture` on the same four frames (`FaceDump`): 247 to 298 bytes, error 12.8 to 7.3 at 160 x 120 and 12.2 to 7.1 at 320 x 240 (42% lower), about 25 ms to make and 3 to 7 ms to paste on a computer. The first prototype's paste mixed the outside colour (black) into the edge and drew a dark line round the face; the app counts only pixels inside the head (tested). Pictures were shown to the owner in the chat, not committed (faces of real people).
 
 ## 0.30: triangle mesh warp (2026-12-17)
 

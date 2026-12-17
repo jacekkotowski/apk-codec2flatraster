@@ -29,6 +29,8 @@ final class PuppetPlayback implements java.io.Closeable {
                 if (p.type == FrvWriter.KEY) {
                     if (!ex.decode(FrvWriter.KEY, p.data, px)) continue;
                     cur = new Seg(); cur.t = p.timeMs; cur.px = px.clone(); segs.add(cur); pd.reset();
+                } else if (p.type == FrvWriter.FACE && cur != null && cur.refFace != null) {
+                    FacePicture.paste(cur.px, w, h, cur.refFace, p.data);          // into the key picture once; the warp, shift and cross-fade then carry it
                 } else if (p.type == FrvWriter.POINTS && cur != null) {
                     int[] present = new int[PuppetDraw.SIZES.length], units = new int[pd.points * 2];
                     if (!pd.decode(p.data, present, units)) continue;

@@ -18,9 +18,10 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     private long lastKeyMs = -1;
     private boolean forceKey = true;
     private Landmarks.Result last = new Landmarks.Result();
-    private int pointsBytes, keyBytes, pictures;
+    private int pointsBytes, keyBytes, faceBytes, pictures;
+    private boolean faceDue;                                     // a key picture was just sent: its face picture follows the points
     private byte[] keyGrey; private int keyGw, keyGh; private int[] keyBox;      // the key frame's grey picture and the person's box in it (grey pixels), for the background shift
-    private volatile String keyNote = "no key picture yet", pointsNote = "no frame yet";
+    private volatile String keyNote = "no key picture yet", pointsNote = "no frame yet", faceNote = "no face picture yet";
 
     PuppetEncoder(Context ctx, long flat, int w, int h, int keySeconds, PictureEncoder.Sink sink) {
         this.flat = flat; this.w = w; this.h = h; this.sink = sink; this.keyMs = Math.max(1, keySeconds) * 1000L;
@@ -32,7 +33,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     }
 
     @Override public int codec() { return FrvWriter.PUPPET; }
-    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + pointsNote + ", " + pictures + " pictures, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found"); }
+    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + faceNote + ", " + pointsNote + ", " + pictures + " pictures, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found"); }
 
     @Override public void cameraFrame(Image img, int rotation, boolean mirror, long timeMs) {
         boolean keyDue = forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs;      // the person mask is only needed for a key picture
@@ -48,7 +49,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
             if (c == null) c = ex.encode(flat, true);
             if (c == null) throw new java.io.IOException("the key picture could not be coded");
             sink.video(FrvWriter.KEY, timeMs, c.data);
-            keyBytes += c.data.length; lastKeyMs = timeMs; forceKey = false;
+            keyBytes += c.data.length; lastKeyMs = timeMs; forceKey = false; faceDue = true;
             points.reset();
             keyGrey = last.grey; keyGw = last.gw; keyGh = last.gh; keyBox = personBox(last, last.gw, last.gh);
         }
@@ -64,6 +65,12 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         if (b == null) throw new java.io.IOException("the points could not be coded");
         sink.video(FrvWriter.POINTS, timeMs, b);
         pointsBytes += b.length; pictures++;
+        if (faceDue) {                                                    // placed by the points just sent, as the player will decode them
+            faceDue = false;
+            byte[] f = last.face != null ? FacePicture.make(last.rgba, last.ow, last.oh, PuppetDraw.unitsToPixels(units, 0, PuppetDraw.FACE, true, w), w, h) : null;
+            if (f != null) { sink.video(FrvWriter.FACE, timeMs, f); faceBytes += f.length; faceNote = "face picture " + f.length + " B"; }
+            else faceNote = last.face == null ? "no face picture (no face)" : "no face picture";
+        }
     }
 
     /** The person's box (grey pixels, widened by 20%) from the face and body points, or null if there are none. */

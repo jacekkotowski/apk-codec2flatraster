@@ -19,6 +19,21 @@ public class PuppetTest {
         float[] f = new float[60]; for (int i = 0; i < 30; i++) { f[2 * i] = cx + q[i][0]; f[2 * i + 1] = cy + q[i][1]; } return f;
     }
 
+    static final int SKIN = 0xffc89678;
+    static int luma(int c) { return ((c >> 16 & 255) * 3 + (c >> 8 & 255) * 6 + (c & 255)) / 10; }
+    /** A frame as the models see it (fw x fh rgba, twice the 160 x 120 picture): grey, a skin-coloured head round realFace(80, 70), and, if asked, dark eyes and mouth. */
+    static byte[] facesFrame(int fw, int fh, boolean features) {
+        byte[] f = new byte[fw * fh * 4];
+        for (int y = 0; y < fh; y++) for (int x = 0; x < fw; x++) {
+            double px = x / 2.0, py = y / 2.0, ex = (px - 80) / 24, ey = (py - 70) / 36; int c = 0xff808080;
+            if (ex * ex + ey * ey < 1) c = SKIN;
+            if (features && (Math.hypot(px - 70, py - 62) < 2.5 || Math.hypot(px - 90, py - 62) < 2.5)) c = 0xff281e1e;
+            if (features && Math.abs(py - 81) < 1.2 && Math.abs(px - 80) < 7) c = 0xff782828;
+            int i = (y * fw + x) * 4; f[i] = (byte) (c >> 16); f[i + 1] = (byte) (c >> 8); f[i + 2] = (byte) c; f[i + 3] = (byte) 255;
+        }
+        return f;
+    }
+
     public static void main(String[] a) throws Exception {
         final int w = 160, h = 120, n = 60;
         long flat = Flat.create(w, h, 8);
@@ -168,6 +183,46 @@ public class PuppetTest {
             check(above < 0.5, "mesh: an opening mouth moves nothing above the nose (" + String.format("%.2f", above) + " pixels)");
             float[] dupl = fc0.clone(); dupl[2 * 15] = dupl[2 * 14]; dupl[2 * 15 + 1] = dupl[2 * 14 + 1];     // closed lips: two points on one spot
             check(PuppetDraw.field(w, h, fc0, null, dupl, null) != null, "mesh: two points on one spot (closed lips) do not break it");
+        }
+        // the face picture (0.31): made from the models' frame, placed by the face points, pasted into the key with a soft edge and no dark rim
+        {
+            int fw = 320, fh = 240; float[] fc = realFace(80, 70);
+            byte[] feat = facesFrame(fw, fh, true), flatFace = facesFrame(fw, fh, false);
+            byte[] fp = FacePicture.make(feat, fw, fh, fc, w, h);
+            check(fp != null && fp.length < 700, "face picture: made, " + (fp == null ? -1 : fp.length) + " bytes");
+            int[] keyPic = new int[w * h]; java.util.Arrays.fill(keyPic, 0xff808080);
+            int[] pasted = keyPic.clone(); boolean ok = FacePicture.paste(pasted, w, h, fc, fp);
+            int eye = luma(pasted[62 * w + 70]), cheek = luma(pasted[75 * w + 66]), farOff = 0;
+            for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) if ((xx < 40 || xx > 120 || yy > 110) && pasted[yy * w + xx] != keyPic[yy * w + xx]) farOff++;
+            check(ok && eye < 90 && cheek > 140, "face picture: the eyes show dark (" + eye + ") on the skin (" + cheek + ") where the key had none");
+            check(farOff == 0, "face picture: nothing changes away from the head (" + farOff + " pixels)");
+            byte[] fp2 = FacePicture.make(flatFace, fw, fh, fc, w, h); int[] p2 = keyPic.clone(); FacePicture.paste(p2, w, h, fc, fp2);
+            int lowest = 255; for (int i = 0; i < p2.length; i++) if (p2[i] != keyPic[i]) lowest = Math.min(lowest, luma(p2[i]));
+            check(lowest >= Math.min(128, luma(SKIN)) - 6, "face picture: no dark rim round the pasted face (darkest pasted pixel " + lowest + ")");
+            int[] again = keyPic.clone(); FacePicture.paste(again, w, h, fc, fp);
+            check(java.util.Arrays.equals(again, pasted), "face picture: pasting is repeatable to the bit");
+            // through a file: KEY, POINTS, FACE at 0, POINTS at 500; a player of the same file without FACE differs only at the head
+            Points fe = new Points(PuppetDraw.SIZES); int[] fu = new int[62];
+            for (int i = 0; i < 60; i++) fu[i] = (int) Math.rint(fc[i] * PuppetDraw.UNITS / w);
+            fu[60] = fu[61] = PuppetDraw.CAM_ZERO;
+            float[] fcu = PuppetDraw.unitsToPixels(fu, 0, 30, true, w);
+            byte[] fpu = FacePicture.make(feat, fw, fh, fcu, w, h);
+            byte[][] files = new byte[2][];
+            for (int withFace = 0; withFace < 2; withFace++) {
+                ByteArrayOutputStream fb = new ByteArrayOutputStream(); FrvWriter fw2 = new FrvWriter(fb, FrvWriter.PUPPET, w, h, FrvReader.BITSTREAM, 9);
+                Exact fex = new Exact(w, h); Exact.Coded kc = fex.encode(flat, true); fex.close(); fe.reset();
+                fw2.write(FrvWriter.KEY, 0, kc.data, 0, kc.data.length);
+                byte[] pb0 = fe.encode(new int[]{1, 0, 1}, fu); fw2.write(FrvWriter.POINTS, 0, pb0, 0, pb0.length);
+                if (withFace == 1) fw2.write(FrvWriter.FACE, 0, fpu, 0, fpu.length);
+                byte[] pb1 = fe.encode(new int[]{1, 0, 1}, fu); fw2.write(FrvWriter.POINTS, 500, pb1, 0, pb1.length);
+                fw2.close(); files[withFace] = fb.toByteArray();
+            }
+            PuppetPlayback without = new PuppetPlayback(new FrvReader(files[0])), with = new PuppetPlayback(new FrvReader(files[1]));
+            int[] a0 = without.frameAt(250), a1 = with.frameAt(250); int headDiff = 0, elseDiff = 0;
+            for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) if (a0[yy * w + xx] != a1[yy * w + xx]) { if (xx > 50 && xx < 110 && yy > 25 && yy < 105) headDiff++; else elseDiff++; }
+            check(headDiff > 300 && elseDiff == 0, "face picture through a file: the player pastes it at the head (" + headDiff + " pixels) and nowhere else (" + elseDiff + ")");
+            check(new FrvReader(files[1]).skippedBytes == 0, "a file with a FACE packet reads with nothing skipped");
+            fe.close(); without.close(); with.close();
         }
         // the Puppet lines setting: none, mouth and eyes, all
         float[] fc = realFace(80, 70), bd = {60, 105, 100, 105, 50, 112, 110, 112, 45, 118, 115, 118, 62, 119, 98, 119};
