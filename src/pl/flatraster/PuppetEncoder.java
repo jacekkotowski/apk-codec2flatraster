@@ -20,8 +20,9 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     private Landmarks.Result last = new Landmarks.Result();
     private int pointsBytes, keyBytes, faceBytes, pictures;
     private boolean faceDue;                                     // a key picture was just sent: its face picture follows the points
+    private final FaceAlbum.Sender album = new FaceAlbum.Sender();
     private byte[] keyGrey; private int keyGw, keyGh; private int[] keyBox;      // the key frame's grey picture and the person's box in it (grey pixels), for the background shift
-    private volatile String keyNote = "no key picture yet", pointsNote = "no frame yet", faceNote = "no face picture yet";
+    private volatile String keyNote = "no key picture yet", pointsNote = "no frame yet", faceNote = "no face picture yet", albumNote = "album empty";
 
     PuppetEncoder(Context ctx, long flat, int w, int h, int keySeconds, PictureEncoder.Sink sink) {
         this.flat = flat; this.w = w; this.h = h; this.sink = sink; this.keyMs = Math.max(1, keySeconds) * 1000L;
@@ -33,7 +34,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     }
 
     @Override public int codec() { return FrvWriter.PUPPET; }
-    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + faceNote + ", " + pointsNote + ", " + pictures + " pictures, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found"); }
+    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + faceNote + ", " + albumNote + ", " + pointsNote + ", " + pictures + " pictures, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found"); }
 
     @Override public void cameraFrame(Image img, int rotation, boolean mirror, long timeMs) {
         boolean keyDue = forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs;      // the person mask is only needed for a key picture
@@ -65,11 +66,15 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         if (b == null) throw new java.io.IOException("the points could not be coded");
         sink.video(FrvWriter.POINTS, timeMs, b);
         pointsBytes += b.length; pictures++;
-        if (faceDue) {                                                    // placed by the points just sent, as the player will decode them
+        float[] fp = last.face != null ? PuppetDraw.unitsToPixels(units, 0, PuppetDraw.FACE, true, w) : null;   // placed by the points just sent, as the player will decode them
+        if (faceDue) {
             faceDue = false;
-            byte[] f = last.face != null ? FacePicture.make(last.rgba, last.ow, last.oh, PuppetDraw.unitsToPixels(units, 0, PuppetDraw.FACE, true, w), w, h) : null;
+            byte[] f = fp != null ? album.key(last.rgba, last.ow, last.oh, fp, w, h) : null;
             if (f != null) { sink.video(FrvWriter.FACE, timeMs, f); faceBytes += f.length; faceNote = "face picture " + f.length + " B"; }
-            else faceNote = last.face == null ? "no face picture (no face)" : "no face picture";
+            else faceNote = fp == null ? "no face picture (no face)" : "no face picture";
+        } else if (fp != null) {                                          // the face album: a new expression is sent once
+            byte[] e = album.picture(last.rgba, last.ow, last.oh, fp, w, h, timeMs);
+            if (e != null) { sink.video(FrvWriter.FACE, timeMs, e); faceBytes += e.length; albumNote = "album " + album.entries + " faces, " + album.entryBytes + " B"; }
         }
     }
 

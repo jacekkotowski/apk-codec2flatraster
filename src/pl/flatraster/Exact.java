@@ -13,6 +13,8 @@ final class Exact implements java.io.Closeable {
     private static native int encodeMasked(long h, long flat, byte[] mask, int block, byte[] out);
     /** Codes any map of palette indexes (w*h bytes, each below k; palette 3*k bytes) as a key picture. Returns the length, or -1. */
     private static native int encodeMap(byte[] lab, byte[] pal, int k, int w, int h, byte[] out);
+    /** As encodeMap, a delta picture against prev (same palette, not sent). */
+    private static native int encodeMapDelta(byte[] prev, byte[] lab, int k, int w, int h, byte[] out);
     /** Decodes one packet into argb (w*h). Returns 0 or -1. */
     private static native int decode(long h, boolean key, byte[] data, int[] argb);
 
@@ -46,6 +48,13 @@ final class Exact implements java.io.Closeable {
     static byte[] encodeMap(byte[] lab, byte[] pal, int k, int w, int h) {
         byte[] out = new byte[w * h * 2 + 3 * k + 1024];
         int r = encodeMap(lab, pal, k, w, h, out);
+        return r < 0 ? null : java.util.Arrays.copyOf(out, r);
+    }
+
+    /** A map coded as a delta picture against prev, same palette (the Puppet face album), or null. */
+    static byte[] encodeMapDelta(byte[] prev, byte[] lab, int k, int w, int h) {
+        byte[] out = new byte[w * h * 2 + 1024];
+        int r = encodeMapDelta(prev, lab, k, w, h, out);
         return r < 0 ? null : java.util.Arrays.copyOf(out, r);
     }
 

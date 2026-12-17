@@ -123,3 +123,16 @@ JNIEXPORT jint JNICALL X(encodeMap)(JNIEnv *e, jclass c, jbyteArray lab, jbyteAr
     if (l) (*e)->ReleaseByteArrayElements(e, lab, l, JNI_ABORT);
     return r;
 }
+
+/* Codes a map of palette indexes as a delta picture against prev (same size, same palette, no palette sent): the Puppet face album (0.32). */
+JNIEXPORT jint JNICALL X(encodeMapDelta)(JNIEnv *e, jclass c, jbyteArray prev, jbyteArray lab, jint k, jint w, jint h, jbyteArray out) {
+    if (!prev || !lab || !out || w < 1 || h < 1 || k < 1 || k > FLATCODE_MAX_COLORS) return -1;
+    if ((*e)->GetArrayLength(e, lab) < w * h || (*e)->GetArrayLength(e, prev) < w * h) return -1;
+    jbyte *p = (*e)->GetByteArrayElements(e, prev, NULL), *l = (*e)->GetByteArrayElements(e, lab, NULL), *o = (*e)->GetByteArrayElements(e, out, NULL);
+    int r = -1;
+    if (p && l && o) r = flatcode_encode_delta((const uint8_t *)p, (const uint8_t *)l, w, h, k, NULL, (uint8_t *)o, (*e)->GetArrayLength(e, out));
+    if (o) (*e)->ReleaseByteArrayElements(e, out, o, r < 0 ? JNI_ABORT : 0);
+    if (l) (*e)->ReleaseByteArrayElements(e, lab, l, JNI_ABORT);
+    if (p) (*e)->ReleaseByteArrayElements(e, prev, p, JNI_ABORT);
+    return r;
+}

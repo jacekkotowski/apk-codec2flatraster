@@ -68,17 +68,86 @@ final class FacePicture {
 
     // ---- sender ----------------------------------------------------------------------------------------------------------------------------
 
+    /** A face picture as the sender keeps it: the packet, and the map and palette the album's entries are coded against. pc: the face points in
+     *  canvas pixels. Outside the head the colour is OUTSIDE (black); no colour of the head is exactly black, so the player can tell them apart. */
+    static final class Built { byte[] packet; byte[] lab; byte[] pal; int k, ed, cw, ch; float[] pc; }
+    static final int OUTSIDE = 0xff000000;
+
     /** The FACE packet: one byte ED, then the canvas as an Exact key picture. rgba: the frame the models saw (ow x oh, the picture's view);
      *  face: the face points in picture pixels as the receiver will decode them; w, h: the picture's size. Null if there is no face to send. */
-    static byte[] make(byte[] rgba, int ow, int oh, float[] face, int w, int h) {
+    static byte[] make(byte[] rgba, int ow, int oh, float[] face, int w, int h) { Built b = build(rgba, ow, oh, face, w, h); return b == null ? null : b.packet; }
+
+    static Built build(byte[] rgba, int ow, int oh, float[] face, int w, int h) {
         if (rgba == null || face == null || face.length < 44) return null;
         int ed = ED, cw = cw(ed), ch = ch(ed);
         double[] m = toCanvas(face, ed);
         if (m == null) return null;
+        boolean[] in = mask(face, m, cw, ch);
+        float[] sm = bilateral(canvas(rgba, ow, oh, m, w, h, cw, ch), cw, ch);
+        byte[] lab = new byte[cw * ch]; byte[] pal = new byte[3 * (K + 1)];
+        int k = quantize(sm, in, cw, ch, K, lab, pal);
+        if (k < 1) return null;
+        Built b = new Built(); b.k = k; b.ed = ed; b.cw = cw; b.ch = ch; b.lab = lab; b.pal = java.util.Arrays.copyOf(pal, 3 * (k + 1)); b.pc = mapPoints(face, m);
+        byte[] coded = Exact.encodeMap(lab, b.pal, k + 1, cw, ch);
+        if (coded == null) return null;
+        b.packet = new byte[coded.length + 1];
+        b.packet[0] = (byte) ed; System.arraycopy(coded, 0, b.packet, 1, coded.length);
+        return b;
+    }
+
+    /** An album entry (0.32): the present face in the base's canvas and colours, changed from the base only around the mouth and the eyes, coded as
+     *  a delta picture against the base. Packet: one byte 128 + ED, then the delta. Null if there is nothing to send. */
+    static byte[] entry(Built base, byte[] rgba, int ow, int oh, float[] face, int w, int h) {
+        if (base == null || rgba == null || face == null || face.length < 60) return null;
+        int cw = base.cw, ch = base.ch, k = base.k;
+        double[] m = toCanvas(face, base.ed);
+        if (m == null) return null;
+        boolean[] in = mask(face, m, cw, ch);
+        float[] sm = bilateral(canvas(rgba, ow, oh, m, w, h, cw, ch), cw, ch);
+        byte[] lab = new byte[cw * ch];
+        for (int i = 0; i < lab.length; i++) {                                   // the base's colours, nearest
+            if (!in[i]) { lab[i] = (byte) k; continue; }
+            int best = 0; double bd = Double.MAX_VALUE;
+            for (int t = 0; t < k; t++) { double dr = sm[i * 3] - (base.pal[3 * t] & 255), dg = sm[i * 3 + 1] - (base.pal[3 * t + 1] & 255), db = sm[i * 3 + 2] - (base.pal[3 * t + 2] & 255), dd = dr * dr + dg * dg + db * db; if (dd < bd) { bd = dd; best = t; } }
+            lab[i] = (byte) best;
+        }
+        majority(lab, in, cw, ch, k);
+        boolean[] keep = expression(mapPoints(face, m), cw, ch);
+        for (int i = 0; i < lab.length; i++) if (!keep[i]) lab[i] = base.lab[i];   // everything but the mouth and the eyes is the base's: no bytes
+        byte[] d = Exact.encodeMapDelta(base.lab, lab, k + 1, cw, ch);
+        if (d == null) return null;
+        byte[] out = new byte[d.length + 1];
+        out[0] = (byte) (128 + base.ed); System.arraycopy(d, 0, out, 1, d.length);
+        return out;
+    }
+
+    /** The parts of the face that change with the expression, in canvas pixels: boxes round the mouth (padded 3) and round each eye with its brow (padded 2). */
+    static boolean[] expression(float[] pc, int cw, int ch) {
+        boolean[] o = new boolean[cw * ch];
+        int[][] groups = {{12, 13, 14, 15, 16, 17, 22, 23, 24, 25, 26, 27, 28, 29}, {0, 1, 4, 5, 8, 9}, {2, 3, 6, 7, 10, 11}};
+        int[] pad = {3, 2, 2};
+        for (int g = 0; g < groups.length; g++) {
+            float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+            for (int i : groups[g]) { x0 = Math.min(x0, pc[2 * i]); x1 = Math.max(x1, pc[2 * i]); y0 = Math.min(y0, pc[2 * i + 1]); y1 = Math.max(y1, pc[2 * i + 1]); }
+            for (int y = Math.max(0, (int) Math.floor(y0 - pad[g])); y <= Math.min(ch - 1, (int) Math.ceil(y1 + pad[g])); y++)
+                for (int x = Math.max(0, (int) Math.floor(x0 - pad[g])); x <= Math.min(cw - 1, (int) Math.ceil(x1 + pad[g])); x++) o[y * cw + x] = true;
+        }
+        return o;
+    }
+
+    /** Points (x, y pairs) mapped by a 2 x 3 map. */
+    static float[] mapPoints(float[] p, double[] m) {
+        float[] o = new float[p.length];
+        for (int i = 0; i < p.length; i += 2) { o[i] = (float) (m[0] * p[i] + m[1] * p[i + 1] + m[2]); o[i + 1] = (float) (m[3] * p[i] + m[4] * p[i + 1] + m[5]); }
+        return o;
+    }
+
+    /** The canvas (cw x ch, rgb floats) cut from the frame: 2 x 2 samples per canvas pixel, bilinear in the frame. */
+    static float[] canvas(byte[] rgba, int ow, int oh, double[] m, int w, int h, int cw, int ch) {
         double[] inv = toPicture(m);
         float[] can = new float[cw * ch * 3];
         double sx = ow / (double) w, sy = oh / (double) h;
-        for (int y = 0; y < ch; y++) for (int x = 0; x < cw; x++) {                  // 2 x 2 samples per canvas pixel, bilinear in the frame
+        for (int y = 0; y < ch; y++) for (int x = 0; x < cw; x++) {
             float r = 0, g = 0, b = 0;
             for (int s = 0; s < 4; s++) {
                 double cx = x + ((s & 1) == 0 ? -0.25 : 0.25), cy = y + ((s & 2) == 0 ? -0.25 : 0.25);
@@ -87,16 +156,7 @@ final class FacePicture {
             }
             int i = (y * cw + x) * 3; can[i] = r / 4; can[i + 1] = g / 4; can[i + 2] = b / 4;
         }
-        boolean[] in = mask(face, m, cw, ch);
-        float[] sm = bilateral(can, cw, ch);
-        byte[] lab = new byte[cw * ch]; byte[] pal = new byte[3 * (K + 1)];
-        int k = quantize(sm, in, cw, ch, K, lab, pal);
-        if (k < 1) return null;
-        byte[] coded = Exact.encodeMap(lab, java.util.Arrays.copyOf(pal, 3 * (k + 1)), k + 1, cw, ch);
-        if (coded == null) return null;
-        byte[] out = new byte[coded.length + 1];
-        out[0] = (byte) ed; System.arraycopy(coded, 0, out, 1, coded.length);
-        return out;
+        return can;
     }
 
     private static float[] sample(byte[] rgba, int w, int h, double x, double y) {
@@ -162,18 +222,25 @@ final class FacePicture {
         int[] rank = new int[k]; for (int t = 0; t < k; t++) rank[order[t]] = t;
         java.util.Arrays.fill(lab, (byte) k);
         for (int q = 0; q < n; q++) lab[idx[q]] = (byte) rank[as[q]];
-        byte[] cl = lab.clone();                                               // 3 x 3 majority: lone pixels cost the most bits and say the least
+        majority(lab, in, w, h, k);
+        for (int t = 0; t < k; t++) for (int ch = 0; ch < 3; ch++) pal[3 * t + ch] = (byte) Math.max(0, Math.min(255, Math.round(cen[order[t]][ch])));
+        for (int t = 0; t < k; t++) if (pal[3 * t] == 0 && pal[3 * t + 1] == 0 && pal[3 * t + 2] == 0) pal[3 * t + 2] = 1;   // black is OUTSIDE only
+        pal[3 * k] = pal[3 * k + 1] = pal[3 * k + 2] = 0;
+        return k;
+    }
+
+    /** 3 x 3 majority inside the head: lone pixels cost the most bits and say the least. k is the outside colour. */
+    static void majority(byte[] lab, boolean[] in, int w, int h, int k) {
+        byte[] cl = lab.clone();
         int[] votes = new int[k + 1];
-        for (int q = 0; q < n; q++) {
-            int i = idx[q], x = i % w, y = i / w; java.util.Arrays.fill(votes, 0);
+        for (int i = 0; i < lab.length; i++) {
+            if (!in[i]) continue;
+            int x = i % w, y = i / w; java.util.Arrays.fill(votes, 0);
             for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) votes[lab[Math.max(0, Math.min(h - 1, y + dy)) * w + Math.max(0, Math.min(w - 1, x + dx))]]++;
             int best = 0; for (int t = 1; t <= k; t++) if (votes[t] > votes[best]) best = t;
             if (votes[best] >= 5 && best < k) cl[i] = (byte) best;
         }
         System.arraycopy(cl, 0, lab, 0, lab.length);
-        for (int t = 0; t < k; t++) for (int ch = 0; ch < 3; ch++) pal[3 * t + ch] = (byte) Math.max(0, Math.min(255, Math.round(cen[order[t]][ch])));
-        pal[3 * k] = pal[3 * k + 1] = pal[3 * k + 2] = 0;
-        return k;
     }
 
     private static double dist(float[] c, int i, double[] m) { double a = c[i * 3] - m[0], b = c[i * 3 + 1] - m[1], d = c[i * 3 + 2] - m[2]; return a * a + b * b + d * d; }
@@ -185,15 +252,33 @@ final class FacePicture {
      *  bilinearly with its outline's softened edge as the weight, and only pixels inside the head count, so the outside colour never bleeds in
      *  (the measurement's first version drew a dark line round the face that way). False if the packet can't be decoded. */
     static boolean paste(int[] px, int w, int h, float[] face, byte[] data) {
-        if (px == null || face == null || face.length < 44 || data == null || data.length < 2) return false;
-        int ed = data[0] & 255;
-        if (ed < 8 || ed > 64) return false;
-        int cw = cw(ed), ch = ch(ed);
+        int[] can = decode(data, null);
+        if (can == null || face == null || face.length < 44) return false;
+        int ed = data[0] & 127;
         double[] m = toCanvas(face, ed);
         if (m == null) return false;
-        int[] can = new int[cw * ch];
-        try (Exact ex = new Exact(cw, ch)) { if (!ex.decode(FrvWriter.KEY, java.util.Arrays.copyOfRange(data, 1, data.length), can)) return false; }
-        boolean[] in = mask(face, m, cw, ch);
+        pasteCanvas(px, w, h, m, can, cw(ed), ch(ed));
+        return true;
+    }
+
+    /** A FACE packet's canvas (argb, OUTSIDE where the head is not), or null. An album entry (first byte 128 + ED) needs its base packet. */
+    static int[] decode(byte[] data, byte[] base) {
+        if (data == null || data.length < 2) return null;
+        boolean entry = (data[0] & 128) != 0; int ed = data[0] & 127;
+        if (ed < 8 || ed > 64 || (entry && (base == null || base.length < 2 || (base[0] & 255) != ed))) return null;
+        int cw = cw(ed), ch = ch(ed); int[] can = new int[cw * ch];
+        try (Exact ex = new Exact(cw, ch)) {
+            if (!ex.decode(FrvWriter.KEY, java.util.Arrays.copyOfRange(entry ? base : data, 1, (entry ? base : data).length), can)) return null;
+            if (entry && !ex.decode(FrvWriter.DELTA, java.util.Arrays.copyOfRange(data, 1, data.length), can)) return null;
+        }
+        return can;
+    }
+
+    /** Pastes a canvas into the picture px (w x h) in place; m maps picture pixels to the canvas. Bilinear, the head's softened edge as the weight,
+     *  and only pixels inside the head count, so the outside colour never bleeds in (the measurement's first version drew a dark line that way). */
+    static void pasteCanvas(int[] px, int w, int h, double[] m, int[] can, int cw, int ch) {
+        boolean[] in = new boolean[cw * ch];
+        for (int i = 0; i < in.length; i++) in[i] = can[i] != OUTSIDE;
         float[] a = soften(in, cw, ch);
         double[] inv = toPicture(m);
         double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;                        // the canvas's corners in the picture
@@ -219,7 +304,6 @@ final class FacePicture {
                 int rr = (int) Math.round((o >> 16 & 255) * (1 - al) + r * al), gg = (int) Math.round((o >> 8 & 255) * (1 - al) + g * al), bb = (int) Math.round((o & 255) * (1 - al) + b * al);
                 px[y * w + x] = 0xff000000 | rr << 16 | gg << 8 | bb;
             }
-        return true;
     }
 
     /** The outline's weight: 1 inside, softened over about a canvas pixel (3 x 3 Gaussian, sigma 0.8). */
