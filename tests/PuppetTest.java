@@ -143,6 +143,32 @@ public class PuppetTest {
             }
             check(found == 7 && hi - lo < 2.5, "head moved by (" + (int) mv[0] + ", " + (int) mv[1] + ") and scaled " + mv[2] + ": the row across the top of the head stays straight and follows it (spread " + String.format("%.1f", hi - lo) + " pixels, " + found + " of 7 dots)");
         }
+        // the triangle mesh (0.30): proper Delaunay triangles, no pixel moves further than the points do, the lips move nothing above the nose
+        {
+            float[] fc0 = realFace(80, 70); int np = 30; double[] tx = new double[np], ty = new double[np];
+            for (int i = 0; i < np; i++) { tx[i] = fc0[2 * i]; ty[i] = fc0[2 * i + 1]; }
+            int[] tri = PuppetDraw.delaunay(tx, ty, np);
+            java.util.HashMap<Long, Integer> ec = new java.util.HashMap<>(); boolean empty = true, positive = true;
+            for (int tt = 0; tt < tri.length; tt += 3) {
+                int pa = tri[tt], pb = tri[tt + 1], pc2 = tri[tt + 2];
+                double ar = (tx[pb] - tx[pa]) * (ty[pc2] - ty[pa]) - (ty[pb] - ty[pa]) * (tx[pc2] - tx[pa]); positive &= Math.abs(ar) > 1e-9;
+                for (int k = 0; k < 3; k++) { int u = tri[tt + k], v = tri[tt + (k + 1) % 3]; ec.merge(u < v ? ((long) u << 32) | v : ((long) v << 32) | u, 1, Integer::sum); }
+                double ax2 = tx[pa], ay2 = ty[pa], bx2 = tx[pb], by2 = ty[pb], cx2 = tx[pc2], cy2 = ty[pc2], dd = 2 * (ax2 * (by2 - cy2) + bx2 * (cy2 - ay2) + cx2 * (ay2 - by2));
+                double ux = ((ax2 * ax2 + ay2 * ay2) * (by2 - cy2) + (bx2 * bx2 + by2 * by2) * (cy2 - ay2) + (cx2 * cx2 + cy2 * cy2) * (ay2 - by2)) / dd;
+                double uy = ((ax2 * ax2 + ay2 * ay2) * (cx2 - bx2) + (bx2 * bx2 + by2 * by2) * (ax2 - cx2) + (cx2 * cx2 + cy2 * cy2) * (bx2 - ax2)) / dd, rr = Math.hypot(ax2 - ux, ay2 - uy);
+                for (int q = 0; q < np; q++) if (q != pa && q != pb && q != pc2 && Math.hypot(tx[q] - ux, ty[q] - uy) < rr - 1e-6) empty = false;
+            }
+            int hull = 0; for (int v : ec.values()) if (v == 1) hull++;
+            check(positive && empty && tri.length / 3 == 2 * np - 2 - hull, "mesh: " + tri.length / 3 + " Delaunay triangles over the 30 face points (" + hull + " on the outline), none flat, no point inside another's circle");
+            float[] open = fc0.clone(); for (int i : new int[]{15, 17, 19, 24, 25, 28, 29}) open[2 * i + 1] += 3;     // the mouth opens: the lower lip and the chin go down 3 pixels
+            float[][] fd = PuppetDraw.field(w, h, fc0, null, open, null);
+            double most = 0, above = 0;
+            for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) { double mv = Math.hypot(fd[0][yy * w + xx], fd[1][yy * w + xx]); most = Math.max(most, mv); if (yy <= 66) above = Math.max(above, mv); }
+            check(most <= 3.0001, "mesh: no pixel moves further than the points do (" + String.format("%.2f", most) + " for a lip moved 3)");
+            check(above < 0.5, "mesh: an opening mouth moves nothing above the nose (" + String.format("%.2f", above) + " pixels)");
+            float[] dupl = fc0.clone(); dupl[2 * 15] = dupl[2 * 14]; dupl[2 * 15 + 1] = dupl[2 * 14 + 1];     // closed lips: two points on one spot
+            check(PuppetDraw.field(w, h, fc0, null, dupl, null) != null, "mesh: two points on one spot (closed lips) do not break it");
+        }
         // the Puppet lines setting: none, mouth and eyes, all
         float[] fc = realFace(80, 70), bd = {60, 105, 100, 105, 50, 112, 110, 112, 45, 118, 115, 118, 62, 119, 98, 119};
         int[] grey = new int[w * h]; java.util.Arrays.fill(grey, 0xff808080);

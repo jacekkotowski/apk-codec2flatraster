@@ -58,78 +58,157 @@ final class PuppetDraw {
         return f;
     }
 
-    // ---- the limited warp of the key picture -----------------------------------------------------------------------------------------------
+    // ---- the limited warp of the key picture: a triangle mesh -----------------------------------------------------------------------------
 
-    /** Moves the key picture the way the points moved since the key: a thin-plate spline from the current points back to the points the key had
-     *  (tools/edge/warp.py is the research version), and then limited: the movement fades to nothing
-     *  further than R2 from the nearest current point (so the background stays still) and is never longer than MAXMOVE of the width (if it would be, the whole movement is scaled down together). Objects missing
-     *  in the key's points or the present ones are left out. Colours are taken as they are (nearest pixel), so the flat colours stay flat. */
+    /** Moves the key picture the way the points moved since the key. The present points are joined into triangles (Delaunay); inside a triangle
+     *  each pixel is moved by the mix of its three corners' movements (barycentric weights), so a pixel never moves further than the corners do,
+     *  a point moves only the triangles it is a corner of (the lips do not move the eyes) and nothing bulges between points (the thin-plate spline
+     *  of 0.25 to 0.29 overshot: the dent over the head of 0.26). Outside the triangles a pixel takes the movement of the nearest point on their
+     *  outline. Then, as before, the movement fades to nothing further than R2 from the nearest present point (the background stays still) and is
+     *  never longer than MAXMOVE of the width (if it would be, the whole movement is scaled down together). Objects missing in the key's points or
+     *  the present ones are left out. Colours are taken as they are (nearest pixel), so the flat colours stay flat. */
     static final float R1 = 0.10f, R2 = 0.22f, MAXMOVE = 0.25f;
     static final int GRID = 4;
 
     static int[] warp(int[] base, int w, int h, float[] refFace, float[] refBody, float[] curFace, float[] curBody) {
+        float[][] f = field(w, h, refFace, refBody, curFace, curBody);
+        if (f == null) return base;
+        float[] ddx = f[0], ddy = f[1];
+        int[] o = new int[w * h];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            int i = y * w + x;
+            int sx = Math.max(0, Math.min(w - 1, Math.round(x + ddx[i]))), sy = Math.max(0, Math.min(h - 1, Math.round(y + ddy[i])));
+            o[i] = base[sy * w + sx];
+        }
+        return o;
+    }
+
+    /** The movement field of warp: for each pixel of the present picture, where in the key picture (x + dx, y + dy) its colour comes from. Null when there is nothing to move by. */
+    static float[][] field(int w, int h, float[] refFace, float[] refBody, float[] curFace, float[] curBody) {
         java.util.ArrayList<float[]> cur = new java.util.ArrayList<>(), ref = new java.util.ArrayList<>();
         addPairs(cur, ref, curFace, refFace); addPairs(cur, ref, curBody, refBody);
         headAnchors(cur, ref, refFace, curFace);
-        if (cur.size() < 3) return base;
-        float sc = w / 160f;                                            // the spline works in units of a 160 pixel wide picture
-        int[][] anchors = {};                                           // no fixed points on the border: the spline had to fall from "moved" at the hair to "still" at the edge within a few pixels, overshot, and made a bump over the head; the fade below keeps the background still instead
-        int n = cur.size() + anchors.length;
-        double[] cx = new double[n], cy = new double[n], rx = new double[n], ry = new double[n];
-        for (int i = 0; i < cur.size(); i++) { cx[i] = cur.get(i)[0] / sc; cy[i] = cur.get(i)[1] / sc; rx[i] = ref.get(i)[0] / sc; ry[i] = ref.get(i)[1] / sc; }
-        for (int i = 0; i < anchors.length; i++) { int k = cur.size() + i; cx[k] = rx[k] = anchors[i][0] / sc; cy[k] = ry[k] = anchors[i][1] / sc; }
-        int m = n + 3;
-        double[][] A = new double[m][m + 2];
-        for (int i = 0; i < n; i++) {
-            for (int j = 0; j < n; j++) A[i][j] = kernel(cx[i] - cx[j], cy[i] - cy[j]);
-            A[i][i] += 1.0;                                             // smoothing: landmark jitter must not fold the picture
-            A[i][n] = 1; A[i][n + 1] = cx[i]; A[i][n + 2] = cy[i];
-            A[n][i] = 1; A[n + 1][i] = cx[i]; A[n + 2][i] = cy[i];
-            A[i][m] = rx[i]; A[i][m + 1] = ry[i];
+        int n = 0; double[] cx = new double[cur.size()], cy = new double[cur.size()], mx = new double[cur.size()], my = new double[cur.size()];
+        for (int i = 0; i < cur.size(); i++) {                         // two present points on one spot (closed lips) would break the triangles: the first one stays
+            double x = cur.get(i)[0], y = cur.get(i)[1]; boolean dup = false;
+            for (int j = 0; j < n && !dup; j++) dup = Math.abs(cx[j] - x) < 0.25 && Math.abs(cy[j] - y) < 0.25;
+            if (dup) continue;
+            cx[n] = x; cy[n] = y; mx[n] = ref.get(i)[0] - x; my[n] = ref.get(i)[1] - y; n++;
         }
-        if (!solve(A, m)) return base;
-        int gw = (w + GRID - 1) / GRID + 1, gh = (h + GRID - 1) / GRID + 1;
-        float[] ddx = new float[gw * gh], ddy = new float[gw * gh];
-        float maxMove = MAXMOVE * w;
-        double maxLen = 0;
+        if (n < 3) return null;
+        int[] tri = delaunay(cx, cy, n);
+        if (tri == null || tri.length == 0) return null;
+        float[] ddx = new float[w * h], ddy = new float[w * h];
+        boolean[] in = new boolean[w * h];
+        for (int t = 0; t < tri.length; t += 3) {                     // inside the triangles: the corners' movements mixed by barycentric weights
+            int a = tri[t], b = tri[t + 1], c = tri[t + 2];
+            double d = (cy[b] - cy[c]) * (cx[a] - cx[c]) + (cx[c] - cx[b]) * (cy[a] - cy[c]);
+            if (Math.abs(d) < 1e-9) continue;
+            int x0 = Math.max(0, (int) Math.ceil(Math.min(cx[a], Math.min(cx[b], cx[c])))), x1 = Math.min(w - 1, (int) Math.floor(Math.max(cx[a], Math.max(cx[b], cx[c]))));
+            int y0 = Math.max(0, (int) Math.ceil(Math.min(cy[a], Math.min(cy[b], cy[c])))), y1 = Math.min(h - 1, (int) Math.floor(Math.max(cy[a], Math.max(cy[b], cy[c]))));
+            for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+                int i = y * w + x; if (in[i]) continue;
+                double la = ((cy[b] - cy[c]) * (x - cx[c]) + (cx[c] - cx[b]) * (y - cy[c])) / d, lb = ((cy[c] - cy[a]) * (x - cx[c]) + (cx[a] - cx[c]) * (y - cy[c])) / d, lc = 1 - la - lb;
+                if (la < -1e-7 || lb < -1e-7 || lc < -1e-7) continue;
+                ddx[i] = (float) (la * mx[a] + lb * mx[b] + lc * mx[c]); ddy[i] = (float) (la * my[a] + lb * my[b] + lc * my[c]); in[i] = true;
+            }
+        }
+        java.util.HashMap<Long, Integer> count = new java.util.HashMap<>();      // the outline: edges that belong to one triangle only
+        for (int t = 0; t < tri.length; t += 3) for (int k = 0; k < 3; k++) count.merge(edgeKey(tri[t + k], tri[t + (k + 1) % 3]), 1, Integer::sum);
+        java.util.ArrayList<int[]> rim = new java.util.ArrayList<>();
+        for (java.util.Map.Entry<Long, Integer> e : count.entrySet()) if (e.getValue() == 1) rim.add(new int[]{(int) (e.getKey() >> 32), (int) (long) e.getKey()});
+        float r1 = R1 * w, r2 = R2 * w, maxMove = MAXMOVE * w;
+        int gw = (w + GRID - 1) / GRID + 1, gh = (h + GRID - 1) / GRID + 1;   // the fade, and the movement outside the triangles, on a coarse grid (both change slowly)
+        float[] gwt = new float[gw * gh], gdx = new float[gw * gh], gdy = new float[gw * gh];
         for (int gy = 0; gy < gh; gy++) for (int gx = 0; gx < gw; gx++) {
-            double x = Math.min(w - 1, gx * GRID), y = Math.min(h - 1, gy * GRID), px = x / sc, py = y / sc;
-            double sx = A[n][m] + A[n + 1][m] * px + A[n + 2][m] * py, sy = A[n][m + 1] + A[n + 1][m + 1] * px + A[n + 2][m + 1] * py;
-            for (int i = 0; i < n; i++) { double u = kernel(px - cx[i], py - cy[i]); sx += A[i][m] * u; sy += A[i][m + 1] * u; }
-            double dx = sx * sc - x, dy = sy * sc - y;
+            int x = Math.min(w - 1, gx * GRID), y = Math.min(h - 1, gy * GRID), i = y * w + x, g = gy * gw + gx;
+            double bx = ddx[i], by = ddy[i];
+            if (!in[i]) {                                                 // outside: the movement of the nearest point on the outline
+                double best = Double.MAX_VALUE;
+                for (int[] e : rim) {
+                    int a = e[0], b = e[1]; double ex = cx[b] - cx[a], ey = cy[b] - cy[a], l2 = ex * ex + ey * ey;
+                    double s = l2 > 0 ? Math.max(0, Math.min(1, ((x - cx[a]) * ex + (y - cy[a]) * ey) / l2)) : 0;
+                    double px = cx[a] + s * ex - x, py = cy[a] + s * ey - y, dd = px * px + py * py;
+                    if (dd < best) { best = dd; bx = mx[a] + s * (mx[b] - mx[a]); by = my[a] + s * (my[b] - my[a]); }
+                }
+            }
             double near = Double.MAX_VALUE;
-            for (float[] c : cur) near = Math.min(near, Math.hypot(c[0] - x, c[1] - y));
-            double wgt = near <= R1 * w ? 1 : near >= R2 * w ? 0 : (R2 * w - near) / ((R2 - R1) * w);
-            dx *= wgt; dy *= wgt;
-            maxLen = Math.max(maxLen, Math.hypot(dx, dy));
-            ddx[gy * gw + gx] = (float) dx; ddy[gy * gw + gx] = (float) dy;
+            for (int j = 0; j < n; j++) { double ex = cx[j] - x, ey = cy[j] - y; near = Math.min(near, ex * ex + ey * ey); }
+            near = Math.sqrt(near);
+            double wgt = near <= r1 ? 1 : near >= r2 ? 0 : (r2 - near) / (r2 - r1);
+            gwt[g] = (float) wgt; gdx[g] = (float) (bx * wgt); gdy[g] = (float) (by * wgt);
+        }
+        double maxLen = 0;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            int i = y * w + x;
+            float fx = (float) x / GRID, fy = (float) y / GRID; int gx = (int) fx, gy = (int) fy; float ax = fx - gx, ay = fy - gy;
+            int g00 = gy * gw + gx, g10 = g00 + 1, g01 = g00 + gw, g11 = g01 + 1;
+            float k00 = (1 - ax) * (1 - ay), k10 = ax * (1 - ay), k01 = (1 - ax) * ay, k11 = ax * ay;
+            if (in[i]) { float wgt = k00 * gwt[g00] + k10 * gwt[g10] + k01 * gwt[g01] + k11 * gwt[g11]; ddx[i] *= wgt; ddy[i] *= wgt; }   // inside: exact, per pixel (the lips need it)
+            else { ddx[i] = k00 * gdx[g00] + k10 * gdx[g10] + k01 * gdx[g01] + k11 * gdx[g11]; ddy[i] = k00 * gdy[g00] + k10 * gdy[g10] + k01 * gdy[g01] + k11 * gdy[g11]; }
+            maxLen = Math.max(maxLen, Math.hypot(ddx[i], ddy[i]));
         }
         if (maxLen > maxMove) {                                         // too much movement: scale the whole field, which keeps its shape (a per-pixel cap made dents)
             float k = (float) (maxMove / maxLen);
             for (int i = 0; i < ddx.length; i++) { ddx[i] *= k; ddy[i] *= k; }
         }
-        int[] o = new int[w * h];
-        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
-            float fx = (float) x / GRID, fy = (float) y / GRID; int gx = (int) fx, gy = (int) fy; float ax = fx - gx, ay = fy - gy;
-            int g00 = gy * gw + gx, g10 = Math.min(gx + 1, gw - 1) + gy * gw, g01 = gx + Math.min(gy + 1, gh - 1) * gw, g11 = Math.min(gx + 1, gw - 1) + Math.min(gy + 1, gh - 1) * gw;
-            float dx = (1 - ay) * ((1 - ax) * ddx[g00] + ax * ddx[g10]) + ay * ((1 - ax) * ddx[g01] + ax * ddx[g11]);
-            float dy = (1 - ay) * ((1 - ax) * ddy[g00] + ax * ddy[g10]) + ay * ((1 - ax) * ddy[g01] + ax * ddy[g11]);
-            int sx = Math.max(0, Math.min(w - 1, Math.round(x + dx))), sy = Math.max(0, Math.min(h - 1, Math.round(y + dy)));
-            o[y * w + x] = base[sy * w + sx];
-        }
-        return o;
+        return new float[][]{ddx, ddy};
     }
 
-    /** Nothing in the face points holds the forehead and the hair, so a spline alone bends them (the owner saw the top of the face go concave, and a heart
+    private static long edgeKey(int a, int b) { return a < b ? ((long) a << 32) | b : ((long) b << 32) | a; }
+
+    /** Delaunay triangles of the first n points (Bowyer and Watson: add the points one by one into a huge triangle, each time removing the triangles
+     *  whose circumcircle holds the new point and joining the hole's edges to it). Returns three point numbers per triangle, or null. */
+    static int[] delaunay(double[] x, double[] y, int n) {
+        double minX = Double.MAX_VALUE, minY = Double.MAX_VALUE, maxX = -Double.MAX_VALUE, maxY = -Double.MAX_VALUE;
+        for (int i = 0; i < n; i++) { minX = Math.min(minX, x[i]); maxX = Math.max(maxX, x[i]); minY = Math.min(minY, y[i]); maxY = Math.max(maxY, y[i]); }
+        double span = Math.max(Math.max(maxX - minX, maxY - minY), 1), mx = (minX + maxX) / 2, my = (minY + maxY) / 2;
+        double[] px = new double[n + 3], py = new double[n + 3];
+        System.arraycopy(x, 0, px, 0, n); System.arraycopy(y, 0, py, 0, n);
+        px[n] = mx - 1000 * span; py[n] = my - 1000 * span; px[n + 1] = mx + 1000 * span; py[n + 1] = my - 1000 * span; px[n + 2] = mx; py[n + 2] = my + 1000 * span;
+        java.util.ArrayList<int[]> tris = new java.util.ArrayList<>();
+        tris.add(new int[]{n, n + 1, n + 2});
+        for (int p = 0; p < n; p++) {
+            java.util.ArrayList<int[]> bad = new java.util.ArrayList<>();
+            for (int[] t : tris) if (inCircle(px, py, t, px[p], py[p])) bad.add(t);
+            java.util.HashMap<Long, int[]> edges = new java.util.HashMap<>();
+            for (int[] t : bad) for (int k = 0; k < 3; k++) {
+                int a = t[k], b = t[(k + 1) % 3]; long key = edgeKey(a, b);
+                if (edges.remove(key) == null) edges.put(key, new int[]{a, b});
+                else edges.put(key, null);                               // shared by two bad triangles: inside the hole
+            }
+            tris.removeAll(bad);
+            for (int[] e : edges.values()) if (e != null) tris.add(new int[]{e[0], e[1], p});
+        }
+        int m = 0; for (int[] t : tris) if (t[0] < n && t[1] < n && t[2] < n) m++;
+        int[] out = new int[m * 3]; int k = 0;
+        for (int[] t : tris) if (t[0] < n && t[1] < n && t[2] < n) { out[k++] = t[0]; out[k++] = t[1]; out[k++] = t[2]; }
+        return out;
+    }
+
+    private static boolean inCircle(double[] x, double[] y, int[] t, double qx, double qy) {
+        double ax = x[t[0]] - qx, ay = y[t[0]] - qy, bx = x[t[1]] - qx, by = y[t[1]] - qy, cx = x[t[2]] - qx, cy = y[t[2]] - qy;
+        double det = (ax * ax + ay * ay) * (bx * cy - cx * by) - (bx * bx + by * by) * (ax * cy - cx * ay) + (cx * cx + cy * cy) * (ax * by - bx * ay);
+        double orient = (x[t[1]] - x[t[0]]) * (y[t[2]] - y[t[0]]) - (y[t[1]] - y[t[0]]) * (x[t[2]] - x[t[0]]);
+        return orient > 0 ? det > 0 : det < 0;
+    }
+
+    /** Nothing in the face points holds the forehead and the hair, so the warp alone bends them (the owner saw, with the spline of 0.26, the top of the face go concave, and a heart
      *  shape when he raised his head). Anchors above the face, placed in the key's face and carried to the present by the affine map (shift, turn, scale,
      *  and the foreshortening of a nod) that best maps the key's face points onto the present ones: the top of the head then moves as one piece with the
      *  face, and shrinks with it when the head tilts back. */
+    /** Face points that move with the skull, not with the expression (0.30): eye corners, brows, nose tip, chin (less the mouth opening) and the face's
+     *  sides. In 0.26 to 0.29 all 30 points were fitted, so an opening mouth stretched the fit and lifted the top of the head by about 3 pixels. */
+    static final int[] SKULL = {0, 1, 2, 3, 8, 9, 10, 11, 18, 19, 20, 21};
+
     private static void headAnchors(java.util.List<float[]> cur, java.util.List<float[]> ref, float[] rf, float[] cf) {
         if (rf == null || cf == null || rf.length != cf.length || rf.length < 44) return;
-        int n = rf.length / 2;
+        int n = SKULL.length;
+        double ox = (cf[30] - cf[28]) - (rf[30] - rf[28]), oy = (cf[31] - cf[29]) - (rf[31] - rf[29]);     // how much more the mouth is open than in the key (inner lips 14, 15)
         double sxx = 0, sxy = 0, syy = 0, sx = 0, sy = 0, bx0 = 0, bx1 = 0, bx2 = 0, by0 = 0, by1 = 0, by2 = 0;     // normal equations of c = m0 x + m1 y + m2
-        for (int i = 0; i < n; i++) {
+        for (int i : SKULL) {
             double x = rf[2 * i], y = rf[2 * i + 1], cx = cf[2 * i], cy = cf[2 * i + 1];
+            if (i == 19) { cx -= ox; cy -= oy; }                          // the chin goes down with the jaw when the mouth opens: take that off
             sxx += x * x; sxy += x * y; syy += y * y; sx += x; sy += y;
             bx0 += x * cx; bx1 += y * cx; bx2 += cx; by0 += x * cy; by1 += y * cy; by2 += cy;
         }
@@ -178,20 +257,6 @@ final class PuppetDraw {
     private static void addPairs(java.util.List<float[]> cur, java.util.List<float[]> ref, float[] c, float[] r) {
         if (c == null || r == null || c.length != r.length) return;
         for (int i = 0; i < c.length; i += 2) { cur.add(new float[]{c[i], c[i + 1]}); ref.add(new float[]{r[i], r[i + 1]}); }
-    }
-
-    private static double kernel(double dx, double dy) { double r2 = dx * dx + dy * dy; return r2 > 1e-12 ? 0.5 * r2 * Math.log(r2) : 0; }
-
-    /** Gauss elimination with partial pivoting on the m x (m + 2) system A (two right-hand sides in the last columns); the solution replaces them. */
-    private static boolean solve(double[][] A, int m) {
-        for (int c = 0; c < m; c++) {
-            int p = c; for (int r = c + 1; r < m; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
-            if (Math.abs(A[p][c]) < 1e-12) return false;
-            double[] t = A[c]; A[c] = A[p]; A[p] = t;
-            for (int r = 0; r < m; r++) if (r != c) { double f = A[r][c] / A[c][c]; if (f != 0) for (int k = c; k < m + 2; k++) A[r][k] -= f * A[c][k]; }
-        }
-        for (int r = 0; r < m; r++) { A[r][m] /= A[r][r]; A[r][m + 1] /= A[r][r]; }
-        return true;
     }
 
     /** Lines are thin, semi-transparent and contrast-adaptive, as landmark overlays usually are: where the picture underneath is light the ink is dark,
