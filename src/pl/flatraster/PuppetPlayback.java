@@ -40,8 +40,8 @@ final class PuppetPlayback implements java.io.Closeable {
                     float[] at = entry ? (cur.pics.isEmpty() ? null : cur.pics.get(cur.pics.size() - 1).face) : cur.refFace;   // an entry follows the points of its own picture
                     int[] can = FacePicture.decode(p.data, entry ? cur.faceData : null);
                     if (can == null || at == null) continue;
-                    FaceAlbum.Entry e = new FaceAlbum.Entry(); e.key = cur.idx; e.canvas = can; e.cw = FacePicture.cw(ed); e.ch = FacePicture.ch(ed);
-                    e.pc = ed == FacePicture.ED ? FaceAlbum.canvasPoints(at) : null;
+                    FaceAlbum.Entry e = new FaceAlbum.Entry(); e.key = cur.idx; e.shape = ed; e.canvas = can; e.cw = FacePicture.cw(ed); e.ch = FacePicture.ch(ed);
+                    e.pc = FacePicture.ed(ed) == FacePicture.ED ? FaceAlbum.canvasPoints(at, ed) : null;   // the album compares faces at one eye distance
                     if (e.pc != null) { e.d = FaceAlbum.describe(e.pc); album.add(e); }
                     if (!entry) {                                                 // the key's face picture: into the key picture once; the warp, shift and cross-fade carry it
                         cur.faceData = p.data; cur.baseEntry = e.pc != null ? album.size() - 1 : -1;
@@ -95,9 +95,9 @@ final class PuppetPlayback implements java.io.Closeable {
         int[] px = s.px; float[] ref = s.refFace;
         int pick = useAlbum && s.refFace != null && face != null ? FaceAlbum.choose(album, face, s.idx) : -1;
         if (pick >= 0 && pick != s.baseEntry) {                                // a face from the album is nearer: paste it into the key picture and warp from its points
-            double[] m = FacePicture.toCanvas(s.refFace, FacePicture.ED);
+            FaceAlbum.Entry e = album.get(pick);
+            double[] m = FacePicture.toCanvas(s.refFace, e.shape);
             if (m != null) {
-                FaceAlbum.Entry e = album.get(pick);
                 long id = ((long) s.idx << 20) | pick;
                 int[] pb = pasted.get(id);
                 if (pb == null) { pb = s.keyPx.clone(); FacePicture.pasteCanvas(pb, w, h, m, e.canvas, e.cw, e.ch); pasted.put(id, pb); }

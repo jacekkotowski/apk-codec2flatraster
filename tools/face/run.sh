@@ -14,3 +14,5 @@ for k in 43 100 150 200; do
   echo "== key frame $k (prototype, face.py)"
   python3 -I face.py $M/niklas_part.yuv $M/pts.npy $k $O/k$k | grep -E "as now|ED 20.*K (8|12) "
 done
+echo "== the face picture's canvas (0.33, edge.py)"
+python3 -I edge.py $O 0

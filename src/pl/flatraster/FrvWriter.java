@@ -26,7 +26,7 @@ import java.io.OutputStream;
 final class FrvWriter implements Closeable {
     static final int VERSION = 2, VERSION_EXACT = 3, VERSION_SHORT = 4, HEADER = 14, OVERHEAD = 12;   // 3: Exact files of 0.18 and Puppet files of 0.19 (long packets); 4: codecs 3 and 4 with short packets
     static final int SYNC0 = 0xF5, SYNC1 = 0x7A;
-    static final int CONFIG = 1, KEY = 2, DELTA = 3, AUDIO = 4, POINTS = 5, FACE = 6;   // FACE (0.31, Puppet): the face picture of the key before it, after the key's first POINTS packet (FacePicture); from 0.32 also album entries (first byte 128 + ED, after their picture's POINTS packet, FaceAlbum); older players skip what they don't know
+    static final int CONFIG = 1, KEY = 2, DELTA = 3, AUDIO = 4, POINTS = 5, FACE = 6;   // FACE (0.31, Puppet): the face picture of the key before it, after the key's first POINTS packet (FacePicture); first byte the canvas shape (FacePicture.SHAPE); from 0.32 also album entries (first byte 128 + the shape, after their picture's POINTS packet, FaceAlbum); older players skip what they don't know
     static final int AVC = 0, HEVC = 1, AV1 = 2, EXACT = 3, OLD_PUPPET = 4, OLD_PUPPET2 = 5, PUPPET = 6; // EXACT: the posterized picture coded by Exact (jni/flatcode.c), no phone video codec; file version 3
     static final String[] MIME = {"video/avc", "video/hevc", "video/av01"};
     static final String[] CODEC_NAME = {"H.264", "HEVC", "AV1", "Exact", "Puppet (old)", "Puppet (old)", "Puppet"};

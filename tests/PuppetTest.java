@@ -199,9 +199,17 @@ public class PuppetTest {
             byte[] fp2 = FacePicture.make(flatFace, fw, fh, fc, w, h); int[] p2 = keyPic.clone(); FacePicture.paste(p2, w, h, fc, fp2);
             int lowest = 255; for (int i = 0; i < p2.length; i++) if (p2[i] != keyPic[i]) lowest = Math.min(lowest, luma(p2[i]));
             check(lowest >= Math.min(128, luma(SKIN)) - 6, "face picture: no dark rim round the pasted face (darkest pasted pixel " + lowest + ")");
+            byte[] old = FacePicture.build(feat, fw, fh, fc, w, h, FacePicture.ED).packet; int[] po = keyPic.clone();
+            boolean oldOk = FacePicture.paste(po, w, h, fc, old);
+            check(fp[0] == FacePicture.SHAPE && old[0] == FacePicture.ED && oldOk && luma(po[62 * w + 70]) < 90, "face picture: the tall canvas (0.33, " + fp.length + " B) is marked in its first byte; one of 0.31 and 0.32 (" + old.length + " B) still plays");
+            int[] blue = new int[w * h]; java.util.Arrays.fill(blue, 0xff2040c0);  // pasted over blue, so the grey above the head shows as pasted too
+            int[] bt = blue.clone(), bOld = blue.clone(); FacePicture.paste(bt, w, h, fc, fp); FacePicture.paste(bOld, w, h, fc, old);
+            int tallTop = -1, oldTop = -1;                                // how far up each reaches: brows at 57, the eyes at 62
+            for (int yy = h - 1; yy >= 0; yy--) { if (bt[yy * w + 80] != blue[yy * w + 80]) tallTop = yy; if (bOld[yy * w + 80] != blue[yy * w + 80]) oldTop = yy; }
+            check(tallTop >= 0 && tallTop <= 24 && oldTop >= 35, "face picture: the tall canvas covers the forehead up to row " + tallTop + "; the old one was cut straight at row " + oldTop);
             int[] again = keyPic.clone(); FacePicture.paste(again, w, h, fc, fp);
             check(java.util.Arrays.equals(again, pasted), "face picture: pasting is repeatable to the bit");
-            // through a file: KEY, POINTS, FACE at 0, POINTS at 500; a player of the same file without FACE differs only at the head
+            // through a file: KEY, POINTS, FACE at 0, POINTS at 500; a player of the same file without FACE differs only at the head (the canvas: 60 x 100 from 20 above the eyes)
             Points fe = new Points(PuppetDraw.SIZES); int[] fu = new int[62];
             for (int i = 0; i < 60; i++) fu[i] = (int) Math.rint(fc[i] * PuppetDraw.UNITS / w);
             fu[60] = fu[61] = PuppetDraw.CAM_ZERO;
@@ -219,7 +227,7 @@ public class PuppetTest {
             }
             PuppetPlayback without = new PuppetPlayback(new FrvReader(files[0])), with = new PuppetPlayback(new FrvReader(files[1]));
             int[] a0 = without.frameAt(250), a1 = with.frameAt(250); int headDiff = 0, elseDiff = 0;
-            for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) if (a0[yy * w + xx] != a1[yy * w + xx]) { if (xx > 50 && xx < 110 && yy > 25 && yy < 105) headDiff++; else elseDiff++; }
+            for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) if (a0[yy * w + xx] != a1[yy * w + xx]) { if (xx >= 48 && xx <= 112 && yy >= 20) headDiff++; else elseDiff++; }
             check(headDiff > 300 && elseDiff == 0, "face picture through a file: the player pastes it at the head (" + headDiff + " pixels) and nowhere else (" + elseDiff + ")");
             check(new FrvReader(files[1]).skippedBytes == 0, "a file with a FACE packet reads with nothing skipped");
             fe.close(); without.close(); with.close();

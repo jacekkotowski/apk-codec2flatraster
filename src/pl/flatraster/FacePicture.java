@@ -2,7 +2,7 @@ package pl.flatraster;
 
 /** The Puppet face picture (0.31): at each key picture the face is also sent as its own small picture with its own colours, because the key picture's
  *  colours are spent on the whole scene and leave the face one or two flat colours (no eyes, no mouth). The camera frame the models see is turned and
- *  scaled so the eye centres land at fixed places of a small canvas (eye distance ED pixels, canvas 2.4 ED x 3 ED), smoothed, cut to K colours of its
+ *  scaled so the eye centres land at fixed places of a small canvas (eye distance ED pixels, canvas 3 ED x 5 ED since 0.33, see SHAPE), smoothed, cut to K colours of its
  *  own, and everything outside the head outline (the face points and the anchors above the face, as PuppetDraw.headAnchors places them) is one more
  *  colour; the Exact coder codes it (about 300 bytes). The player pastes it into the key picture once, with a soft edge, before the warp.
  *  Measured before it was built (tools/face/face.py, PLAN.md "0.31"). Both sides place the canvas from the face points as the receiver decodes them,
@@ -13,17 +13,24 @@ final class FacePicture {
     /** An album entry changes a pixel of the base only where its colour is further than this from the base's (RGB distance; tools/face/AlbumSim). */
     static volatile double CHANGE = 45;
 
-    static int cw(int ed) { return Math.round(ed * 2.4f); }
-    static int ch(int ed) { return Math.round(ed * 3.0f); }
-    static int ey(int ed) { return Math.round(ed * 1.25f); }
+    /** The canvas's shape, the FACE packet's first byte less the album flag: the eye distance, plus 64 for the tall canvas of 0.33 (3 ED x 5 ED,
+     *  eyes 2 ED from the top: forehead to chin; 0.31 and 0.32 used 2.4 ED x 3 ED with the eyes 1.25 ED from the top, which cut the face with
+     *  straight lines across the forehead and under the mouth). Players before 0.33 refuse a shape above 64 and show the key picture alone. */
+    static final int SHAPE = 64 + ED;
+    static int ed(int shape) { return shape & 63; }
+    static boolean tall(int shape) { return (shape & 64) != 0; }
+    static int cw(int shape) { return Math.round(ed(shape) * (tall(shape) ? 3.0f : 2.4f)); }
+    static int ch(int shape) { return Math.round(ed(shape) * (tall(shape) ? 5.0f : 3.0f)); }
+    static int ey(int shape) { return Math.round(ed(shape) * (tall(shape) ? 2.0f : 1.25f)); }
 
     /** Picture pixels to canvas pixels, a similarity (turn and scale): cx = m0 x + m1 y + m2, cy = m3 x + m4 y + m5. The eye centres (points 0, 1
      *  and 2, 3) go to (cw/2 -+ ed/2, ey). Null if the eyes are on one spot. */
-    static double[] toCanvas(float[] face, int ed) {
+    static double[] toCanvas(float[] face, int shape) {
+        int ed = ed(shape);
         double lx = (face[0] + face[2]) / 2.0, ly = (face[1] + face[3]) / 2.0, rx = (face[4] + face[6]) / 2.0, ry = (face[5] + face[7]) / 2.0;
         double dx = rx - lx, dy = ry - ly, d2 = dx * dx + dy * dy;
         if (d2 < 1e-6) return null;
-        double a = ed * dx / d2, b = ed * dy / d2, ex = cw(ed) / 2.0 - ed / 2.0, ey = ey(ed);
+        double a = ed * dx / d2, b = ed * dy / d2, ex = cw(shape) / 2.0 - ed / 2.0, ey = ey(shape);
         return new double[]{a, b, ex - a * lx - b * ly, -b, a, ey + b * lx - a * ly};
     }
 
@@ -75,13 +82,15 @@ final class FacePicture {
     static final class Built { byte[] packet; byte[] lab; byte[] pal; int k, ed, cw, ch; float[] pc; }
     static final int OUTSIDE = 0xff000000;
 
-    /** The FACE packet: one byte ED, then the canvas as an Exact key picture. rgba: the frame the models saw (ow x oh, the picture's view);
+    /** The FACE packet: one byte, the shape (SHAPE), then the canvas as an Exact key picture. rgba: the frame the models saw (ow x oh, the picture's view);
      *  face: the face points in picture pixels as the receiver will decode them; w, h: the picture's size. Null if there is no face to send. */
     static byte[] make(byte[] rgba, int ow, int oh, float[] face, int w, int h) { Built b = build(rgba, ow, oh, face, w, h); return b == null ? null : b.packet; }
 
-    static Built build(byte[] rgba, int ow, int oh, float[] face, int w, int h) {
+    static Built build(byte[] rgba, int ow, int oh, float[] face, int w, int h) { return build(rgba, ow, oh, face, w, h, SHAPE); }
+    /** shape: SHAPE, or ED for the canvas of 0.31 and 0.32 (tests). */
+    static Built build(byte[] rgba, int ow, int oh, float[] face, int w, int h, int shape) {
         if (rgba == null || face == null || face.length < 44) return null;
-        int ed = ED, cw = cw(ed), ch = ch(ed);
+        int ed = shape, cw = cw(ed), ch = ch(ed);                     // ed here and below: the shape code
         double[] m = toCanvas(face, ed);
         if (m == null) return null;
         boolean[] in = mask(face, m, cw, ch);
@@ -98,7 +107,7 @@ final class FacePicture {
     }
 
     /** An album entry (0.32): the present face in the base's canvas and colours, changed from the base only around the mouth and the eyes, coded as
-     *  a delta picture against the base. Packet: one byte 128 + ED, then the delta. Null if there is nothing to send. */
+     *  a delta picture against the base. Packet: one byte 128 + the shape, then the delta. Null if there is nothing to send. */
     static byte[] entry(Built base, byte[] rgba, int ow, int oh, float[] face, int w, int h) {
         if (base == null || rgba == null || face == null || face.length < 60) return null;
         int cw = base.cw, ch = base.ch, k = base.k;
@@ -279,11 +288,11 @@ final class FacePicture {
         return true;
     }
 
-    /** A FACE packet's canvas (argb, OUTSIDE where the head is not), or null. An album entry (first byte 128 + ED) needs its base packet. */
+    /** A FACE packet's canvas (argb, OUTSIDE where the head is not), or null. An album entry (first byte 128 + the shape) needs its base packet. */
     static int[] decode(byte[] data, byte[] base) {
         if (data == null || data.length < 2) return null;
         boolean entry = (data[0] & 128) != 0; int ed = data[0] & 127;
-        if (ed < 8 || ed > 64 || (entry && (base == null || base.length < 2 || (base[0] & 255) != ed))) return null;
+        if (ed(ed) < 8 || ed > 127 || (entry && (base == null || base.length < 2 || (base[0] & 255) != ed))) return null;
         int cw = cw(ed), ch = ch(ed); int[] can = new int[cw * ch];
         try (Exact ex = new Exact(cw, ch)) {
             if (!ex.decode(FrvWriter.KEY, java.util.Arrays.copyOfRange(entry ? base : data, 1, (entry ? base : data).length), can)) return null;

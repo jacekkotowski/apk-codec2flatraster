@@ -21,7 +21,7 @@ final class FaceAlbum {
 
     /** What makes faces differ, from the face points in canvas pixels (FacePicture.mapPoints with toCanvas). Weighted, so plain distance works. */
     static double[] describe(float[] pc) {
-        int ed = FacePicture.ED;
+        int ed = FacePicture.SHAPE;                                       // the across and down positions below are the same in every shape
         return new double[]{
                 1.5 * (pc[31] - pc[29]),                                  // inner lips 15 below 14: the mouth opening
                 1.0 * (pc[35] - pc[33]),                                  // outer lips 17 below 16
@@ -34,9 +34,10 @@ final class FaceAlbum {
     static double dist(double[] a, double[] b) { double s = 0; for (int i = 0; i < a.length; i++) { double d = a[i] - b[i]; s += d * d; } return Math.sqrt(s); }
 
     /** The present face points (picture pixels) in canvas pixels, or null. */
-    static float[] canvasPoints(float[] face) {
+    static float[] canvasPoints(float[] face) { return canvasPoints(face, FacePicture.SHAPE); }
+    static float[] canvasPoints(float[] face, int shape) {
         if (face == null || face.length < 60) return null;
-        double[] m = FacePicture.toCanvas(face, FacePicture.ED);
+        double[] m = FacePicture.toCanvas(face, shape);
         return m == null ? null : FacePicture.mapPoints(face, m);
     }
 
@@ -83,7 +84,7 @@ final class FaceAlbum {
     // ---- player ----------------------------------------------------------------------------------------------------------------------------
 
     /** A face the player has: its canvas (argb, FacePicture.OUTSIDE outside the head), its points in canvas pixels, and the key picture it came with. */
-    static final class Entry { int key; int[] canvas; int cw, ch; float[] pc; double[] d; }
+    static final class Entry { int key, shape; int[] canvas; int cw, ch; float[] pc; double[] d; }
 
     /** The entry nearest to the present face (picture pixels) for key picture number key, or -1. */
     static int choose(List<Entry> album, float[] face, int key) {
