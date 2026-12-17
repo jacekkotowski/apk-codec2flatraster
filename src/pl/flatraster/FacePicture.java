@@ -10,6 +10,8 @@ package pl.flatraster;
 final class FacePicture {
     static final int ED = 20, K = 12;
     static final float SIGMA_COLOR = 24, SIGMA_SPACE = 3;
+    /** An album entry changes a pixel of the base only where its colour is further than this from the base's (RGB distance; tools/face/AlbumSim). */
+    static volatile double CHANGE = 45;
 
     static int cw(int ed) { return Math.round(ed * 2.4f); }
     static int ch(int ed) { return Math.round(ed * 3.0f); }
@@ -104,6 +106,12 @@ final class FacePicture {
         if (m == null) return null;
         boolean[] in = mask(face, m, cw, ch);
         float[] sm = bilateral(canvas(rgba, ow, oh, m, w, h, cw, ch), cw, ch);
+        boolean[] keep = expression(mapPoints(face, m), cw, ch);
+        double[] sn = new double[3], sb = new double[3]; int cnt = 0;              // the light of the moment, matched to the base's on the face outside the boxes:
+        for (int i = 0; i < in.length; i++) if (in[i] && !keep[i] && base.lab[i] != k) {   // an entry carries the expression, not the light (else the boxes show)
+            cnt++; for (int c = 0; c < 3; c++) { sn[c] += sm[i * 3 + c]; sb[c] += base.pal[3 * (base.lab[i] & 255) + c] & 255; }
+        }
+        if (cnt > 50) for (int c = 0; c < 3; c++) { float g = (float) Math.max(0.5, Math.min(2.0, sb[c] / Math.max(1, sn[c]))); for (int i = c; i < sm.length; i += 3) sm[i] *= g; }
         byte[] lab = new byte[cw * ch];
         for (int i = 0; i < lab.length; i++) {                                   // the base's colours, nearest
             if (!in[i]) { lab[i] = (byte) k; continue; }
@@ -112,8 +120,18 @@ final class FacePicture {
             lab[i] = (byte) best;
         }
         majority(lab, in, cw, ch, k);
-        boolean[] keep = expression(mapPoints(face, m), cw, ch);
-        for (int i = 0; i < lab.length; i++) if (!keep[i]) lab[i] = base.lab[i];   // everything but the mouth and the eyes is the base's: no bytes
+        boolean[] chg = new boolean[lab.length];                                  // only what really changed: a new colour, far from the base's there
+        for (int i = 0; i < lab.length; i++) {
+            if (!keep[i] || lab[i] == base.lab[i] || lab[i] == k || base.lab[i] == k) continue;
+            int t = base.lab[i]; double dr = sm[i * 3] - (base.pal[3 * t] & 255), dg = sm[i * 3 + 1] - (base.pal[3 * t + 1] & 255), db = sm[i * 3 + 2] - (base.pal[3 * t + 2] & 255);
+            chg[i] = dr * dr + dg * dg + db * db > CHANGE * CHANGE;
+        }
+        for (int i = 0; i < lab.length; i++) {                                    // a change is a patch, not a lone pixel: two changed neighbours at least
+            if (!chg[i]) { lab[i] = base.lab[i]; continue; }
+            int x = i % cw, y = i / cw, nb = 0;
+            for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) { int xx = x + dx, yy = y + dy; if ((dx != 0 || dy != 0) && xx >= 0 && yy >= 0 && xx < cw && yy < ch && chg[yy * cw + xx]) nb++; }
+            if (nb < 2) lab[i] = base.lab[i];
+        }
         byte[] d = Exact.encodeMapDelta(base.lab, lab, k + 1, cw, ch);
         if (d == null) return null;
         byte[] out = new byte[d.length + 1];

@@ -10,8 +10,12 @@ import java.util.List;
  *  points and warps only that short distance. The choice costs no bits. Nearness: how open the mouth and the eyes are, how wide the mouth is, and
  *  where the nose sits between the eyes (head turn and nod), all in canvas pixels, where the eyes are fixed. */
 final class FaceAlbum {
+    /** The recorder setting "Face album when recording", off by default: measured on two test clips it showed no gain (PLAN.md, 0.32). Off, the
+     *  file is as in 0.31. The player always shows entries a file has. */
+    static volatile boolean record = false;
     /** An entry is sent when the nearest face is further than SEND; an entry from another key picture counts OTHER further (its light may differ). */
-    static final double SEND = 1.6, OTHER = 0.75;
+    static volatile double SEND = 3.5;
+    static final double OTHER = 0.75;
     static final long GAP_MS = 400;
     static final int MAX_PER_KEY = 12;
 

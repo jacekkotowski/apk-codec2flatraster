@@ -72,7 +72,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
             byte[] f = fp != null ? album.key(last.rgba, last.ow, last.oh, fp, w, h) : null;
             if (f != null) { sink.video(FrvWriter.FACE, timeMs, f); faceBytes += f.length; faceNote = "face picture " + f.length + " B"; }
             else faceNote = fp == null ? "no face picture (no face)" : "no face picture";
-        } else if (fp != null) {                                          // the face album: a new expression is sent once
+        } else if (fp != null && FaceAlbum.record) {                      // the face album (a setting, off by default): a new expression is sent once
             byte[] e = album.picture(last.rgba, last.ow, last.oh, fp, w, h, timeMs);
             if (e != null) { sink.video(FrvWriter.FACE, timeMs, e); faceBytes += e.length; albumNote = "album " + album.entries + " faces, " + album.entryBytes + " B"; }
         }
