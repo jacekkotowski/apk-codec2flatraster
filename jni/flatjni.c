@@ -18,6 +18,7 @@ JNIEXPORT void JNICALL F(setFocus)(JNIEnv *e, jclass c, jlong h, jintArray rects
 }
 JNIEXPORT void JNICALL F(setTrack)(JNIEnv *e, jclass c, jlong h, jint threshold, jint mode) { if (h) flat_set_track(H(h), threshold, mode); }
 JNIEXPORT void JNICALL F(setRound)(JNIEnv *e, jclass c, jlong h, jint passes) { if (h) flat_set_round(H(h), passes); }
+JNIEXPORT void JNICALL F(setMotion)(JNIEnv *e, jclass c, jlong h, jboolean on) { if (h) flat_set_motion(H(h), on ? 1 : 0); }
 JNIEXPORT jint JNICALL F(changed)(JNIEnv *e, jclass c, jlong h) { return h ? flat_changed(H(h)) : 0; }
 JNIEXPORT void JNICALL F(markSent)(JNIEnv *e, jclass c, jlong h) { if (h) flat_mark_sent(H(h)); }
 

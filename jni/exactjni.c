@@ -7,7 +7,35 @@
 #include "flatcode.h"
 #define X(n) Java_pl_flatraster_Exact_##n
 
-typedef struct { int w, h, k, have; uint8_t *lab; uint8_t pal[3 * FLATCODE_MAX_COLORS]; } Ex;   /* the last picture sent / shown */
+typedef struct { int w, h, k, have; uint8_t *lab; uint8_t pal[3 * FLATCODE_MAX_COLORS]; int cumX, cumY; } Ex;   /* the last picture sent / shown,
+                                                                                                    and the filter's total shift then */
+
+/* Motion-compensated deltas (0.34, file version 5): a delta packet starts with the shift dx, dy (signed bytes) and codes the picture against the
+   last one moved by it: moved[x, y] = last[x + dx, y + dy], the edges repeated. When the camera pans, the picture is nearly the last one moved,
+   and only what came into view is new (tools/pan: a pan cost a quarter of the bytes). */
+static void moveLabels(const uint8_t *src, uint8_t *dst, int w, int h, int dx, int dy) {
+    for (int y = 0; y < h; y++) {
+        int sy = y + dy; sy = sy < 0 ? 0 : sy >= h ? h - 1 : sy;
+        for (int x = 0; x < w; x++) { int sx = x + dx; sx = sx < 0 ? 0 : sx >= w ? w - 1 : sx; dst[y * w + x] = src[sy * w + sx]; }
+    }
+}
+
+/* The shift to code against: the filter's shift since the last picture sent (cx, cy), checked +-2 pixels around, and no shift; the one that
+   leaves the fewest pixels to change. No shift wins ties, then the filter's own. */
+static void bestShift(const uint8_t *last, const uint8_t *lab, int w, int h, int cx, int cy, int *bx, int *by) {
+    long best = -1; *bx = 0; *by = 0;
+    for (int c = 0; c < 26; c++) {
+        int dx = c == 25 ? 0 : cx + c % 5 - 2, dy = c == 25 ? 0 : cy + c / 5 - 2;
+        if (dx < -127 || dx > 127 || dy < -127 || dy > 127) continue;
+        long n = 0;
+        for (int y = 0; y < h; y++) {
+            int sy = y + dy; sy = sy < 0 ? 0 : sy >= h ? h - 1 : sy;
+            for (int x = 0; x < w; x++) { int sx = x + dx; sx = sx < 0 ? 0 : sx >= w ? w - 1 : sx; n += last[sy * w + sx] != lab[y * w + x]; }
+        }
+        int better = best < 0 || n < best || (n == best && ((dx == 0 && dy == 0) || (dx == cx && dy == cy && (*bx || *by))));
+        if (better) { best = n; *bx = dx; *by = dy; }
+    }
+}
 
 JNIEXPORT jlong JNICALL X(create)(JNIEnv *e, jclass c, jint w, jint h) {
     if (w < 2 || h < 2 || w > 4096 || h > 4096) return 0;
@@ -31,14 +59,22 @@ JNIEXPORT jint JNICALL X(encode)(JNIEnv *e, jclass c, jlong h, jlong flat, jbool
     int cap = (*e)->GetArrayLength(e, out);
     uint8_t *buf = malloc((size_t)cap);
     if (!buf) return -1;
-    int key = forceKey || !x->have || x->k != k, n;
+    int key = forceKey || !x->have || x->k != k, n = -1, cx, cy;
+    flat_motion_total(f, &cx, &cy);
+    uint8_t *moved = key ? NULL : malloc((size_t)x->w * (size_t)x->h);
     if (key) n = flatcode_encode_key(lab, x->w, x->h, pal, k, buf, cap);
-    else n = flatcode_encode_delta(x->lab, lab, x->w, x->h, k, memcmp(pal, x->pal, (size_t)(3 * k)) ? pal : NULL, buf, cap);
+    else if (moved && cap > 2) {
+        int dx, dy; bestShift(x->lab, lab, x->w, x->h, cx - x->cumX, cy - x->cumY, &dx, &dy);
+        moveLabels(x->lab, moved, x->w, x->h, dx, dy);
+        buf[0] = (uint8_t)(int8_t)dx; buf[1] = (uint8_t)(int8_t)dy;
+        n = flatcode_encode_delta(moved, lab, x->w, x->h, k, memcmp(pal, x->pal, (size_t)(3 * k)) ? pal : NULL, buf + 2, cap - 2);
+        if (n >= 0) n += 2;
+    }
     if (n >= 0) {
         (*e)->SetByteArrayRegion(e, out, 0, n, (const jbyte *)buf);
-        memcpy(x->lab, lab, (size_t)x->w * (size_t)x->h); memcpy(x->pal, pal, (size_t)(3 * k)); x->k = k; x->have = 1;
+        memcpy(x->lab, lab, (size_t)x->w * (size_t)x->h); memcpy(x->pal, pal, (size_t)(3 * k)); x->k = k; x->have = 1; x->cumX = cx; x->cumY = cy;
     }
-    free(buf);
+    free(buf); free(moved);
     return n < 0 ? -1 : (n | (key ? 1 << 30 : 0));
 }
 
@@ -72,7 +108,7 @@ JNIEXPORT jint JNICALL X(encodeMasked)(JNIEnv *e, jclass c, jlong h, jlong flat,
         r = flatcode_encode_key(lab, x->w, x->h, pal, k, buf, cap);
         if (r >= 0) {
             (*e)->SetByteArrayRegion(e, out, 0, r, (const jbyte *)buf);
-            memcpy(x->lab, lab, n); memcpy(x->pal, pal, (size_t)(3 * k)); x->k = k; x->have = 1;
+            memcpy(x->lab, lab, n); memcpy(x->pal, pal, (size_t)(3 * k)); x->k = k; x->have = 1; flat_motion_total(f, &x->cumX, &x->cumY);
             r |= 1 << 30;
         }
     }
@@ -93,9 +129,14 @@ JNIEXPORT jint JNICALL X(decode)(JNIEnv *e, jclass c, jlong h, jboolean key, jby
         if (key) {
             int k = flatcode_decode_key((const uint8_t *)d, len, x->w, x->h, lab, pal);
             if (k > 0) { memcpy(x->pal, pal, (size_t)(3 * k)); x->k = k; r = 0; }
-        } else if (x->have) {
-            int p = flatcode_decode_delta((const uint8_t *)d, len, x->lab, x->w, x->h, x->k, lab, pal);
-            if (p >= 0) { if (p == 1) memcpy(x->pal, pal, (size_t)(3 * x->k)); r = 0; }
+        } else if (x->have && len >= 2) {                                   /* a delta: the shift, then the picture against the last one moved */
+            uint8_t *moved = malloc((size_t)x->w * (size_t)x->h);
+            if (moved) {
+                moveLabels(x->lab, moved, x->w, x->h, (int8_t)d[0], (int8_t)d[1]);
+                int p = flatcode_decode_delta((const uint8_t *)d + 2, len - 2, moved, x->w, x->h, x->k, lab, pal);
+                if (p >= 0) { if (p == 1) memcpy(x->pal, pal, (size_t)(3 * x->k)); r = 0; }
+                free(moved);
+            }
         }
         if (r == 0) {
             memcpy(x->lab, lab, (size_t)x->w * (size_t)x->h); x->have = 1;
@@ -130,7 +171,12 @@ JNIEXPORT jint JNICALL X(encodeMapDelta)(JNIEnv *e, jclass c, jbyteArray prev, j
     if ((*e)->GetArrayLength(e, lab) < w * h || (*e)->GetArrayLength(e, prev) < w * h) return -1;
     jbyte *p = (*e)->GetByteArrayElements(e, prev, NULL), *l = (*e)->GetByteArrayElements(e, lab, NULL), *o = (*e)->GetByteArrayElements(e, out, NULL);
     int r = -1;
-    if (p && l && o) r = flatcode_encode_delta((const uint8_t *)p, (const uint8_t *)l, w, h, k, NULL, (uint8_t *)o, (*e)->GetArrayLength(e, out));
+    int cap = (*e)->GetArrayLength(e, out);
+    if (p && l && o && cap > 2) {                                          /* every Exact delta starts with its shift (0.34): none here */
+        o[0] = o[1] = 0;
+        r = flatcode_encode_delta((const uint8_t *)p, (const uint8_t *)l, w, h, k, NULL, (uint8_t *)o + 2, cap - 2);
+        if (r >= 0) r += 2;
+    }
     if (o) (*e)->ReleaseByteArrayElements(e, out, o, r < 0 ? JNI_ABORT : 0);
     if (l) (*e)->ReleaseByteArrayElements(e, lab, l, JNI_ABORT);
     if (p) (*e)->ReleaseByteArrayElements(e, prev, p, JNI_ABORT);

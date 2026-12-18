@@ -57,6 +57,17 @@ void flat_set_track(Flat *f, int threshold, int full);
 /* Border rounding: 0 off, 1 or 2 passes of a 5x5 most-common-colour filter after everything else. */
 void flat_set_round(Flat *f, int passes);
 
+/* Motion compensation (0.34, on unless switched off): before the hold rule compares a pixel with the previous picture, the previous picture's
+   colours are carried along with the scene: each block of the picture finds where it was in the previous one (the whole picture's shift
+   first, then a small search per block), so a border that moved is compared with itself, not with whatever was at that place before. A block
+   that matches nothing well (new things coming in, a turn of the head) is decided afresh. The repeating-movement history moves the same way.
+   flat_motion: the last picture's shift (in pixels, previous to present) and how many blocks were decided afresh, of how many. */
+void flat_set_motion(Flat *f, int on);
+void flat_motion(const Flat *f, int *dx, int *dy, int *fresh, int *blocks);
+/* The shifts of all pictures since flat_create added up (x, y): the Exact coder takes the difference since the last picture it sent as the
+   shift to code its delta against (0.34). */
+void flat_motion_total(const Flat *f, int *x, int *y);
+
 /* Holds the face still: the part of the camera frame that becomes the picture is a window that follows the face, and the focus box
    follows it too. Call before every flat_load_* and flat_gather with the face rectangle the camera reported, in the camera frame's own
    pixels (cx < 0: no face seen this time; the window stays where it was).

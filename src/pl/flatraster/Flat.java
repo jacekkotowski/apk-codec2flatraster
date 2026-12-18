@@ -41,6 +41,8 @@ final class Flat {
     static native void setTrack(long h, int threshold, int mode);
     /** Border rounding passes, 0..2. */
     static native void setRound(long h, int passes);
+    /** Motion compensation (0.34, on from create): the hold rule follows the scene when the camera moves (flat_set_motion). Off only for tests. */
+    static native void setMotion(long h, boolean on);
     /** Up to 4 boxes of x0,y0,x1,y1 in camera-frame pixels. coarse 1 or 2 gives everything outside them a half or a quarter of the colours; 0 switches it off. */
     static native void setFocus(long h, int[] rects, int count, int coarse);
 }

@@ -54,7 +54,7 @@ public class ExactTest {
         enc.close(); wr.close();
         byte[] file = bo.toByteArray();
         FrvReader rd = new FrvReader(file);
-        check(file[4] == 4 && rd.codec == FrvWriter.EXACT && rd.width == w && rd.height == h, "file is version 4 with codec Exact");
+        check(file[4] == 5 && rd.codec == FrvWriter.EXACT && rd.width == w && rd.height == h, "file is version 5 with codec Exact");
         check(rd.packets.size() == n && rd.skippedBytes == 0, "all " + n + " pictures in the file");
         Exact dec = new Exact(w, h); int[] px = new int[w * h]; boolean same = true; int k = 0;
         for (int i = 0; i < rd.packets.size(); i++) {
@@ -85,6 +85,33 @@ public class ExactTest {
         byte[] h3 = b2.toByteArray(); h3[4] = 4; int c = FrvWriter.crc16(h3, 0, 12); h3[12] = (byte) (c >> 8); h3[13] = (byte) c;
         boolean refused = false; try { new FrvReader(h3); } catch (java.io.IOException e) { refused = true; }
         check(refused, "a version 4 header with a video codec is refused");
+        byte[] old = file.clone(); old[4] = 4; int oc = FrvWriter.crc16(old, 0, 12); old[12] = (byte) (oc >> 8); old[13] = (byte) oc;
+        String why = ""; try { new FrvReader(old); } catch (java.io.IOException e) { why = e.getMessage(); }
+        check(why.contains("0.33 or older"), "an Exact file of version 4 (before 0.34) is refused with a message (" + why + ")");
+        // the camera pans (0.34): the filter's pictures follow the scene, and the coder codes each delta against the last picture moved by the
+        // camera's shift; every picture still comes back identical, and the pan costs fewer bytes than with motion compensation off
+        int[] panBytes = new int[2]; boolean[] panSame = {true, true};
+        for (int mo = 0; mo < 2; mo++) {
+            long pf = Flat.create(w, h, 8); Flat.setMotion(pf, mo == 1);
+            byte[] scene = new byte[640 * 480]; Random sr = new Random(3);
+            for (int yy = 0; yy < 480; yy++) for (int xx = 0; xx < 640; xx++)              // soft shapes: blobs of light and dark on a gradient
+                scene[yy * 640 + xx] = (byte) (90 + 50 * Math.sin(xx / 37.0) * Math.cos(yy / 29.0) + 40 * Math.sin((xx + yy) / 71.0));
+            Exact pe = new Exact(w, h), pd = new Exact(w, h); int[] got = new int[w * h];
+            for (int i = 0; i < 20; i++) {
+                int ox = 40 + 6 * i, oy = 30 + 2 * i;                                       // 3 picture pixels to the right, 1 down, each picture
+                ByteBuffer y = ByteBuffer.allocateDirect(sw * sh), u = ByteBuffer.allocateDirect(sw * sh / 4), v = ByteBuffer.allocateDirect(sw * sh / 4);
+                for (int yy = 0; yy < sh; yy++) for (int xx = 0; xx < sw; xx++) y.put((byte) Math.max(0, Math.min(255, (scene[(yy + oy) * 640 + xx + ox] & 255) + sr.nextGaussian() * 1.5)));
+                for (int q = 0; q < sw * sh / 4; q++) { u.put((byte) 128); v.put((byte) 128); }
+                y.rewind(); u.rewind(); v.rewind();
+                Flat.process(pf, y, sw, u, v, sw / 2, 1, sw, sh, 0, false, 2, 12, 1, 0, i420, argb);
+                Exact.Coded pc = pe.encode(pf, i == 0);
+                if (i > 0) panBytes[mo] += pc.data.length;
+                panSame[mo] &= pd.decode(pc.type, pc.data, got) && java.util.Arrays.equals(got, argb);
+            }
+            pe.close(); pd.close(); Flat.destroy(pf);
+        }
+        check(panSame[0] && panSame[1], "a pan: every picture decodes identical to the filter's, motion compensation off and on");
+        check(panBytes[1] < panBytes[0] * 0.6, "a pan: the deltas cost " + panBytes[1] + " bytes with motion compensation, " + panBytes[0] + " without");
         Flat.destroy(flat); dec.close(); fresh.close();
         System.exit(fails == 0 ? 0 : 1);
     }

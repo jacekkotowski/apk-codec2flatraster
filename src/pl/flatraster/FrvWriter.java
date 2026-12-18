@@ -24,7 +24,7 @@ import java.io.OutputStream;
  * All numbers are big-endian. Each packet can be checked alone, so a damaged part costs only itself.
  */
 final class FrvWriter implements Closeable {
-    static final int VERSION = 2, VERSION_EXACT = 3, VERSION_SHORT = 4, HEADER = 14, OVERHEAD = 12;   // 3: Exact files of 0.18 and Puppet files of 0.19 (long packets); 4: codecs 3 and 4 with short packets
+    static final int VERSION = 2, VERSION_EXACT = 3, VERSION_SHORT = 4, VERSION_MOVED = 5, HEADER = 14, OVERHEAD = 12;   // 3: Exact files of 0.18 and Puppet files of 0.19 (long packets); 4: codecs 3 and 4 with short packets; 5 (0.34): as 4, and an Exact DELTA packet starts with the shift it is coded against (two signed bytes, jni/exactjni.c)
     static final int SYNC0 = 0xF5, SYNC1 = 0x7A;
     static final int CONFIG = 1, KEY = 2, DELTA = 3, AUDIO = 4, POINTS = 5, FACE = 6;   // FACE (0.31, Puppet): the face picture of the key before it, after the key's first POINTS packet (FacePicture); first byte the canvas shape (FacePicture.SHAPE); from 0.32 also album entries (first byte 128 + the shape, after their picture's POINTS packet, FaceAlbum); older players skip what they don't know
     static final int AVC = 0, HEVC = 1, AV1 = 2, EXACT = 3, OLD_PUPPET = 4, OLD_PUPPET2 = 5, PUPPET = 6; // EXACT: the posterized picture coded by Exact (jni/flatcode.c), no phone video codec; file version 3
@@ -44,7 +44,7 @@ final class FrvWriter implements Closeable {
     FrvWriter(OutputStream o, int codec, int width, int height, int bitstream, int q) throws IOException {
         out = o;
         shortPackets = codec >= EXACT;
-        byte[] h = {'F', 'R', 'V', '1', (byte) (codec >= EXACT ? VERSION_SHORT : VERSION), (byte) codec, (byte) (width >> 8), (byte) width, (byte) (height >> 8), (byte) height, (byte) bitstream, (byte) q, 0, 0};
+        byte[] h = {'F', 'R', 'V', '1', (byte) (codec >= EXACT ? VERSION_MOVED : VERSION), (byte) codec, (byte) (width >> 8), (byte) width, (byte) (height >> 8), (byte) height, (byte) bitstream, (byte) q, 0, 0};
         int c = crc16(h, 0, 12);
         h[12] = (byte) (c >> 8); h[13] = (byte) c;
         out.write(h); bytes = HEADER;

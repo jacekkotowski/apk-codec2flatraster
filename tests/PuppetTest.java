@@ -67,7 +67,7 @@ public class PuppetTest {
         wr.close();
         byte[] file = bo.toByteArray();
         FrvReader rd = new FrvReader(file);
-        check(file[4] == 4 && rd.codec == FrvWriter.PUPPET && rd.skippedBytes == 0, "file is version 4 with codec Puppet, nothing skipped");
+        check(file[4] == 5 && rd.codec == FrvWriter.PUPPET && rd.skippedBytes == 0, "file is version 5 with codec Puppet, nothing skipped");
         Exact dec = new Exact(w, h); Points pd = new Points(PuppetDraw.SIZES);
         int[] px = new int[w * h]; int t = -1; boolean allSame = true, drawn = true, have = false; int shown = 0;
         for (FrvReader.Packet p : rd.packets) {
