@@ -56,9 +56,10 @@ public class PuppetTest {
             if (t % 20 == 0) { Exact.Coded c = ex.encode(flat, true); wr.write(FrvWriter.KEY, tm, c.data, 0, c.data.length); enc.reset(); keys++; }
             for (float[] o : pos) for (int i = 0; i < o.length; i++) o[i] += (float) rnd.nextGaussian() * 0.5f;
             int[] pr = {t % 17 == 5 ? 0 : 1, 1, 1};                    // the face is lost now and then
-            int[] un = new int[78]; int k = 0;
+            int[] un = new int[80]; int k = 0;
             for (int o = 0; o < 2; o++) if (pr[o] == 1) for (int i = 0; i < pos[o].length; i++) un[k++] = Math.max(0, Math.min(1023, (int) Math.rint(pos[o][i] * PuppetDraw.UNITS / w)));
             un[k++] = 512 + (int) Math.round(20 * Math.sin(t / 7.0)); un[k++] = 512 - (int) Math.round(12 * Math.sin(t / 5.0));   // the background shift (units)
+            un[k++] = 512 + (int) Math.round(30 * Math.sin(t / 9.0)); un[k++] = 512 + (int) Math.round(15 * Math.cos(t / 6.0));   // turn and zoom (units)
             byte[] b = enc.encode(pr, java.util.Arrays.copyOf(un, Math.max(2, k)));
             if (b == null) check(false, "frame " + t + " points coded");
             wr.write(FrvWriter.POINTS, tm, b, 0, b.length); pointBytes += b.length;
@@ -67,7 +68,7 @@ public class PuppetTest {
         wr.close();
         byte[] file = bo.toByteArray();
         FrvReader rd = new FrvReader(file);
-        check(file[4] == 6 && rd.codec == FrvWriter.PUPPET && rd.skippedBytes == 0, "file is version 6 with codec Puppet, nothing skipped");
+        check(file[4] == 7 && rd.codec == FrvWriter.PUPPET && rd.skippedBytes == 0, "file is version 7 with codec Puppet, nothing skipped");
         Exact dec = new Exact(w, h); Points pd = new Points(PuppetDraw.SIZES);
         int[] px = new int[w * h]; int t = -1; boolean allSame = true, drawn = true, have = false; int shown = 0;
         for (FrvReader.Packet p : rd.packets) {
@@ -102,9 +103,35 @@ public class PuppetTest {
             byte[] plainGrey = new byte[gw * gh]; java.util.Arrays.fill(plainGrey, (byte) 90);
             float[] none = ShiftEstimator.estimate(plainGrey, plainGrey.clone(), gw, gh, null, 10);
             check(none[0] == 0 && none[1] == 0, "a flat picture does not wander");
+            check(est[2] == 0 && est[3] == 1, "a plain camera shift is sent as a shift: no turn, no zoom");
             int[] dotp = new int[160 * 120]; dotp[50 * 160 + 70] = 0xffffffff;
-            int[] sh = PuppetDraw.shift(dotp, 160, 120, 5, 3); int at = -1; for (int i = 0; i < sh.length; i++) if (sh[i] == 0xffffffff) at = i;
+            int[] sh = PuppetDraw.move(dotp, 160, 120, new float[]{5, 3, 0, 1}); int at = -1; for (int i = 0; i < sh.length; i++) if (sh[i] == 0xffffffff) at = i;
             check(at == 53 * 160 + 75, "the picture shifts by the given pixels (dot at " + (at % 160) + ", " + (at / 160) + " against 75, 53)");
+            // 0.36: the camera turned and zoomed. A smooth texture seen through the movement, the person different again
+            double[][] cases = {{4, 1.05, 2, -1}, {-7, 0.95, -3, 2}, {0, 1.08, 0, 0}, {2.5, 1.0, 1, 1}};
+            for (double[] cs : cases) {
+                double th = Math.toRadians(cs[0]), z = cs[1], tx = cs[2], ty = cs[3], cx = (gw - 1) / 2.0, cy = (gh - 1) / 2.0;
+                byte[] k2 = new byte[gw * gh], c2 = new byte[gw * gh];
+                for (int y = 0; y < gh; y++) for (int x = 0; x < gw; x++) {
+                    k2[y * gw + x] = (byte) texture(x, y);
+                    double ux = x - cx - tx, uy = y - cy - ty, co = Math.cos(th) / z, si = Math.sin(th) / z;
+                    c2[y * gw + x] = (byte) texture(cx + co * ux + si * uy, cy - si * ux + co * uy);
+                }
+                for (int y = 20; y < 45; y++) for (int x = 30; x < 50; x++) c2[y * gw + x] = (byte) rr.nextInt(256);
+                long t0 = System.nanoTime();
+                float[] m = ShiftEstimator.estimate(k2, c2, gw, gh, new int[]{28, 18, 52, 47}, 10);
+                double ms = (System.nanoTime() - t0) / 1e6;
+                boolean ok = Math.abs(Math.toDegrees(m[2]) - cs[0]) < 0.8 && Math.abs(m[3] - z) < 0.012 && Math.abs(m[0] - tx) < 0.8 && Math.abs(m[1] - ty) < 0.8;
+                check(ok, String.format("camera turned %.1f deg, zoom %.2f, shift %.0f, %.0f: found %.1f deg, %.3f, %.1f, %.1f (%.0f ms)", cs[0], z, tx, ty, Math.toDegrees(m[2]), m[3], m[0], m[1], ms));
+            }
+            float[] mv = {3.2f, -1.6f, (float) Math.toRadians(5), 1.07f};
+            int[] u4 = new int[4]; PuppetDraw.camToUnits(mv, 80, u4, 0); float[] back = PuppetDraw.camFromUnits(u4, 0, 80);
+            check(Math.abs(back[0] - mv[0]) < 0.15 && Math.abs(back[1] - mv[1]) < 0.15 && Math.abs(back[2] - mv[2]) < 0.002 && Math.abs(back[3] - mv[3]) < 0.002, "camera movement through the point coder's units: " + java.util.Arrays.toString(back));
+            float[] dot = {40, 30}; float[] dm = PuppetDraw.movePoints(dot, 160, 120, mv);
+            int[] mvp = PuppetDraw.move(dotp4(), 160, 120, mv); double sx = 0, sy = 0, sw = 0;
+            for (int i = 0; i < mvp.length; i++) { int g = mvp[i] & 255; sx += g * (i % 160); sy += g * (i / 160); sw += g; }
+            check(sw > 0 && Math.abs(sx / sw - dm[0]) < 0.6 && Math.abs(sy / sw - dm[1]) < 0.6, String.format("turned picture and points agree: dot at %.1f, %.1f, point at %.1f, %.1f", sx / sw, sy / sw, dm[0], dm[1]));
+            check(PuppetDraw.move(dotp, 160, 120, new float[]{0, 0, 0, 1}) == dotp && PuppetDraw.movePoints(dot, 160, 120, null) == dot, "no movement leaves the picture and points as they are");
             float[] ref = realFace(80, 70), cr = ref.clone(); cr[2 * 14 + 1] -= 1; cr[2 * 15 + 1] += 1; cr[2 * 3] += 2;
             float[] st = PuppetDraw.lipsStronger(ref, cr, 2f);
             check(Math.abs((st[2 * 15 + 1] - st[2 * 14 + 1]) - (cr[2 * 15 + 1] - cr[2 * 14 + 1]) * 2 - (ref[2 * 15 + 1] - ref[2 * 14 + 1]) * (1 - 2)) < 0.01 && st[2 * 3] == cr[2 * 3], "lip gain: the mouth opening is doubled, other points stay");
@@ -210,9 +237,9 @@ public class PuppetTest {
             int[] again = keyPic.clone(); FacePicture.paste(again, w, h, fc, fp);
             check(java.util.Arrays.equals(again, pasted), "face picture: pasting is repeatable to the bit");
             // through a file: KEY, POINTS, FACE at 0, POINTS at 500; a player of the same file without FACE differs only at the head (the canvas: 60 x 100 from 20 above the eyes)
-            Points fe = new Points(PuppetDraw.SIZES); int[] fu = new int[62];
+            Points fe = new Points(PuppetDraw.SIZES); int[] fu = new int[64];
             for (int i = 0; i < 60; i++) fu[i] = (int) Math.rint(fc[i] * PuppetDraw.UNITS / w);
-            fu[60] = fu[61] = PuppetDraw.CAM_ZERO;
+            fu[60] = fu[61] = fu[62] = fu[63] = PuppetDraw.CAM_ZERO;
             float[] fcu = PuppetDraw.unitsToPixels(fu, 0, 30, true, w);
             byte[] fpu = FacePicture.make(feat, fw, fh, fcu, w, h);
             byte[][] files = new byte[2][];
@@ -244,8 +271,8 @@ public class PuppetTest {
                 wide[i] = (byte) (c >> 16); wide[i + 1] = (byte) (c >> 8); wide[i + 2] = (byte) c;
             }
             check(!FaceAlbum.record, "face album: off by default when recording");
-            int[][] u = new int[2][62]; float[][] pu = new float[2][];
-            for (int k = 0; k < 2; k++) { float[] src = k == 0 ? closed : open; for (int i = 0; i < 60; i++) u[k][i] = (int) Math.rint(src[i] * PuppetDraw.UNITS / w); u[k][60] = u[k][61] = PuppetDraw.CAM_ZERO; pu[k] = PuppetDraw.unitsToPixels(u[k], 0, 30, true, w); }
+            int[][] u = new int[2][64]; float[][] pu = new float[2][];
+            for (int k = 0; k < 2; k++) { float[] src = k == 0 ? closed : open; for (int i = 0; i < 60; i++) u[k][i] = (int) Math.rint(src[i] * PuppetDraw.UNITS / w); u[k][60] = u[k][61] = u[k][62] = u[k][63] = PuppetDraw.CAM_ZERO; pu[k] = PuppetDraw.unitsToPixels(u[k], 0, 30, true, w); }
             FaceAlbum.Sender as = new FaceAlbum.Sender();
             byte[] base = as.key(shut, fw, fh, pu[0], w, h);
             byte[] noNew = as.picture(shut, fw, fh, pu[0], w, h, 1000);
@@ -290,10 +317,12 @@ public class PuppetTest {
         // the Puppet lines setting: none, mouth and eyes, all
         float[] fc = realFace(80, 70), bd = {60, 105, 100, 105, 50, 112, 110, 112, 45, 118, 115, 118, 62, 119, 98, 119};
         int[] grey = new int[w * h]; java.util.Arrays.fill(grey, 0xff808080);
-        int keep = PuppetDraw.lines; int[] cnt = new int[3];
-        for (int m = 0; m < 3; m++) { PuppetDraw.lines = m; int[] im = PuppetDraw.draw(grey, w, h, fc, bd); int c = 0; for (int yy = 8; yy < h - 8; yy++) for (int xx = 8; xx < w - 8; xx++) if (im[yy * w + xx] != 0xff808080) c++; cnt[m] = c; }
+        int keep = PuppetDraw.lines; int[] cnt = new int[4]; double[] ink = new double[4];
+        for (int m = 0; m < 4; m++) { PuppetDraw.lines = m; int[] im = PuppetDraw.draw(grey, w, h, fc, bd); int c = 0; for (int yy = 8; yy < h - 8; yy++) for (int xx = 8; xx < w - 8; xx++) if (im[yy * w + xx] != 0xff808080) { c++; ink[m] += Math.abs((im[yy * w + xx] & 255) - 128); } cnt[m] = c; ink[m] /= Math.max(1, c); }
         PuppetDraw.lines = keep;
         check(cnt[0] == 0 && cnt[1] > 0 && cnt[2] > cnt[1], "lines setting: none draws nothing, mouth and eyes draws some, all draws more (" + cnt[0] + ", " + cnt[1] + ", " + cnt[2] + " pixels)");
+        check(cnt[3] == cnt[1] && ink[3] < ink[1] * 0.4, String.format("lines setting: the faint trace touches the same pixels as mouth and eyes, %.0f against %.0f levels of ink", ink[3], ink[1]));
+        check(keep == 3, "lines setting: the faint trace is the default");
         // playback by time: interpolated frames, no jump at a key picture, the cross-fade
         {
             PuppetPlayback pb = new PuppetPlayback(rd);
@@ -318,4 +347,13 @@ public class PuppetTest {
         Flat.destroy(flat); ex.close(); dec.close(); enc.close(); pd.close();
         System.exit(fails == 0 ? 0 : 1);
     }
+
+    /** A smooth grey texture defined everywhere (blobs of a fixed random grid, bilinear), for the camera turn tests. */
+    static double texture(double x, double y) {
+        double gx = (x + 60) / 5, gy = (y + 60) / 5; int ix = (int) Math.floor(gx), iy = (int) Math.floor(gy); double ax = gx - ix, ay = gy - iy;
+        return (1 - ay) * ((1 - ax) * grid(ix, iy) + ax * grid(ix + 1, iy)) + ay * ((1 - ax) * grid(ix, iy + 1) + ax * grid(ix + 1, iy + 1));
+    }
+    private static int grid(int x, int y) { int hsh = x * 73856093 ^ y * 19349663; hsh ^= hsh >>> 13; hsh *= 0x5bd1e995; hsh ^= hsh >>> 15; return 30 + (hsh & 0xffff) % 196; }
+    /** A 3 x 3 white dot at (40, 30) on black, 160 x 120. */
+    private static int[] dotp4() { int[] p = new int[160 * 120]; java.util.Arrays.fill(p, 0xff000000); for (int y = 29; y <= 31; y++) for (int x = 39; x <= 41; x++) p[y * 160 + x] = 0xffffffff; return p; }
 }

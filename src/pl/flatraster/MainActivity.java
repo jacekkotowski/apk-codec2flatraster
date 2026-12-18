@@ -543,7 +543,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
                 keySec = Math.max(1, Math.min(600, o.optInt("key", keySec)));
                 skipSilence = o.optBoolean("skip", skipSilence);
                 lockLight = o.optBoolean("lock", lockLight);
-                PuppetDraw.lines = Math.max(0, Math.min(2, o.optInt("plines", 1)));
+                PuppetDraw.lines = Math.max(0, Math.min(3, o.optInt("plines", 3)));
                 PuppetDraw.lipGain = Math.max(10, Math.min(40, o.optInt("plips", 16))) / 10f;
                 FaceAlbum.record = o.optBoolean("palbum", false);
                 wantCodec = Math.max(-1, Math.min(FrvWriter.PUPPET, o.optInt("codec", wantCodec)));

@@ -4,6 +4,7 @@ Last updated: 2026-12-17 (0.31: Puppet face picture; 0.30: triangle mesh; next: 
 
 ## Start here
 
+- **0.36 (2026-12-18): the Puppet background follows turns and zooms; faint lines.** The owner asked for it after 0.35 (0.34 and 0.35 helped Exact, but Puppet's background between key pictures moved by a shift only). Also asked: lines almost transparent, a slight trace. Built and tested on a computer; **not run on a phone**. Puppet recordings of 0.35 and older no longer play. Measurements and what to look at on the phone: "0.36" below.
 - **0.35 (2026-12-18): borders follow big hand-held moves with turns and zooms.** The owner asked to handle big hand-held moves with rotation. The motion model is now shift, turn and zoom (`globalModel`), with a second movement for blocks the first leaves unmatched (a person and the room behind them move differently when the phone moves: what the phone clip of `tools/pan` showed), unmatched blocks carried by the whole movement (no square steps), and the Exact coder's delta moved the same way (file version 6, `jni/flatmove.h`). Built and tested on a computer; **not run on a phone**. Exact recordings of 0.34 and older no longer play. Measurements and what to look at on the phone: "0.35" below.
 - **0.34 (2026-12-18): colour borders follow the camera (motion compensation).** The owner saw on the phone with 0.33 that when the camera moves, the colour borders fray and fall apart. Cause: the filter's hold (a pixel keeps its old colour unless a new one fits clearly better, `HOLD`) took the old colour at the same place of the screen, so under a moving camera it kept colours that had already moved away. Now `flat_run` estimates the motion between pictures (light matched first, then the whole picture's shift, then a vector per block near that shift) and carries the old colours, and the "Ignore" history, along the vectors; the Exact coder codes each delta against the previous picture moved by the shift. Built and tested on a computer; **not run on a phone**. Exact recordings of 0.33 and older no longer play (file version 5). Not helped: big hand-held turns of a selfie camera (rotation, perspective). Measurements and what to look at on the phone: "0.34" below.
 - **0.33 (2026-12-17): the face picture reaches from forehead to chin.** On the clip the old canvas (2.4 ED x 3 ED, eyes 1.25 ED from the top) ended 12 canvas pixels above the brows and above the chin (chin at canvas row 71 of 60), so the pasted face was cut by straight lines across the forehead and under the mouth (the "straight edge" open since 0.31). The canvas is now 3 ED x 5 ED with the eyes 2 ED from the top (60 x 100), marked in the FACE packet's first byte (`FacePicture.SHAPE` = 64 + ED); 0.31 and 0.32 face pictures still play; players before 0.33 skip the new ones (they show the key picture alone). Measured (section "0.33"): face error 7.3 to 5.6 (24% lower), 273 to 328 bytes per key picture. Fading the old canvas's edges instead was tried and made the error worse (it blends in the key's flat colours). Tests in `tests/PuppetTest.java` (the first byte, the old shape still plays, the forehead is covered); `tests/run.sh` passes. **Not seen on a phone.** Phone test: is the straight line across the forehead gone, and the one under the mouth? Is the face recognisable? Any pause at a key picture (making it takes about 40 ms on a computer instead of 30)?
@@ -100,6 +101,33 @@ Last updated: 2026-12-17 (0.31: Puppet face picture; 0.30: triangle mesh; next: 
 - 0.11, the owner's exact idea: a brand-new palette every picture, each new colour shown as the nearest colour of the previous picture if within a threshold. Borders 0.92 to 0.99x ideal. Stream at threshold 16 (and 28): still 1.91 (1.91), drift 3.71 (3.91), soft moving 3.61 (3.45), light change 3.60 (3.51) kbps, against 1.45, 3.30, 3.03, 3.33 with locked colours. A fresh palette lands slightly differently on each noisy picture, which moves borders a little every time.
 
 None of this is measured on real footage yet. Next measurement: the same tests on clips from the phone.
+
+## 0.36: Puppet background with turns and zooms, faint lines (2026-12-18)
+
+Between key pictures the Puppet player moves the key picture's background by the camera movement the sender measured. Until 0.35 that was a shift only (`ShiftEstimator`, 0.29), so when the phone turned or came nearer the background slid wrongly until the next key picture. Now:
+
+- Sender: `ShiftEstimator.estimate` (pure Java, 80 x 60 grey pictures, the person's box left out) first does the old whole-pixel shift search, then tries turns -9 to 9 degrees by 3 and zooms 0.88 to 1.12 by 0.06 within one pixel of the two best shifts (every other pixel, nearest), then refines shift, turn and zoom by halving steps with bilinear reading. A turn or zoom is sent only if it fits clearly better than the best shift (mean difference at most 0.92 of the shift's less 0.3) and than standing still; otherwise the shift as before, or nothing.
+- Format: the points' third object has two points: (shift x, shift y) in width/320 units as before, then (turn, zoom - 1) in 1/256 (`PuppetDraw.camToUnits`). File version 7 for Puppet; 0.35 and older Puppet files are refused with a message (the owner's rule: old files need not play).
+- Player: `PuppetDraw.move` turns and zooms the key picture about its centre (bilinear; a whole-pixel shift is a plain copy) and `movePoints` carries the key's face and body points with it, so the mesh warp starts from where the face now is. The movement is interpolated between recorded pictures as the shift was.
+
+Measured with `tools/pan/bg/run.sh` (`Follow.java`: key frame every 2 s, 6 pictures a second, no person box, the key moved by the estimate against each later frame, mean |difference| of grey levels at 160 x 120 with an 8 pixel margin):
+
+| clip | not moved | 0.35 shift | 0.36 |
+|-|-|-|-|
+| made-up turn (`tools/pan/synth.py`) | 17.5 | 16.0 | 2.0 |
+| made-up hand-held (turn, zoom, move) | 32.0 | 21.6 | 8.0 |
+| made-up pan | 22.3 | 6.6 | 1.9 |
+| made-up shake | 5.8 | 1.8 | 0.8 |
+| made-up still, still with turn noise | 0.5 | 0.5 | 0.5 |
+| phone selfie (person not left out here) | 51.4 | 46.5 | 42.6 |
+| tacoma (pan) | 10.3 | 3.3 | 2.7 |
+| kirland (still camera, people moving) | 35.9 | 28.5 | 23.3 |
+
+Cost: the camera object took 1.2 to 2.7 bytes a picture in 0.35 and 1.3 to 7.4 in 0.36 (still camera +0.15, made-up hand-held +2.2, phone selfie +4.8; about 40 bytes a picture in all). Time: the estimate takes 6 to 14 ms a picture on this computer (0.35: 3), the picture move 5 ms at 480 x 360; a phone is slower, not measured there. On kirland the estimator chose a turn or zoom in 10 of 22 pictures although the camera stands still (people walking); the mismatch was lower with it, but on the phone look for a background that wobbles while the phone is still.
+
+Lines: a fourth choice of Puppet lines when playing, **Faint trace of mouth and eyes** (`PuppetDraw.lines` 3, `ALPHA_TRACE` 0.2 against 0.62), the default now: the moved picture carries the face since 0.30 and 0.31, the lines only hint at it. Lines are already 1 pixel at 160 x 120; a saved setting on the phone stays until changed.
+
+On the phone: record Puppet while turning the phone slowly and while bringing it nearer; between key pictures the room behind should turn and grow with the camera instead of sliding. Check also that it holds still when the phone is still.
 
 ## 0.35: turns, zooms and a second movement (2026-12-18)
 

@@ -5,10 +5,10 @@ package pl.flatraster;
  *  the picture gets an orange frame so nobody takes it for video of the person. */
 final class PuppetDraw {
     /** Points per object: the face subset (marks.FACE_IDX of tools/edge, 22 points of MediaPipe's face mesh) and eight BlazePose points (BODY_IDX). */
-    static final int FACE = 30, BODY = 8, CAM = 1, UNITS = 320, CAM_ZERO = 512;   // UNITS: integer coordinate units across the picture width (PuppetEncoder)
+    static final int FACE = 30, BODY = 8, CAM = 2, UNITS = 320, CAM_ZERO = 512;   // UNITS: integer coordinate units across the picture width (PuppetEncoder)
     /** BlazePose points kept for the body: shoulders 11, 12, elbows 13, 14, wrists 15, 16, hips 23, 24 (in this order, local numbers 0 to 7). */
     static final int[] BODY_IDX = {11, 12, 13, 14, 15, 16, 23, 24};
-    static final int[] SIZES = {FACE, BODY, CAM};   // the third object is one point: the background's shift since the key picture, (CAM_ZERO + sx, CAM_ZERO + sy) in units
+    static final int[] SIZES = {FACE, BODY, CAM};   // the third object is two points: the background's movement since the key picture (shift; turn and zoom, 0.36), see camToUnits
     /** Face subset order: 0,1 left eye corners, 2,3 right eye corners, 4,5 left lids (upper, lower), 6,7 right lids, 8,9 left brow, 10,11 right brow,
      *  12,13 mouth corners, 14,15 inner lips (upper, lower), 16,17 outer lips (upper, lower), 18 nose tip, 19 chin, 20,21 face sides,
      *  22,23 outer upper lip left and right of 16, 24,25 outer lower lip left and right of 17, 26,27 inner upper lip left and right of 14, 28,29 inner lower lip left and right of 15. */
@@ -21,8 +21,9 @@ final class PuppetDraw {
 
     /** base: the key picture (argb, w x h) or null for a plain light picture. face: 22 (x, y) pairs or null; body: 8 pairs or null; all in
      *  picture pixels. Returns a new picture. */
-    /** Which lines are drawn (the Puppet lines setting): 0 none, 1 mouth and eyes, 2 all. The orange frame is always there. */
-    static volatile int lines = 1;
+    /** Which lines are drawn (the Puppet lines setting): 0 none, 1 mouth and eyes, 2 all, 3 (0.36, the default) mouth and eyes as a faint trace:
+     *  the moved picture carries the face, the lines only hint at it. The orange frame is always there. */
+    static volatile int lines = 3;
     /** Face lines of mode 1: eyes, brows and the lips (indices into FACE_LINES). */
     private static boolean eyesAndMouth(int[] l) { return l[0] != 20 && l[0] != 19 && l[0] != l[1]; }
 
@@ -39,10 +40,11 @@ final class PuppetDraw {
             for (int i = 0; i <= 5; i++) dot(o, w, h, body[i * 2], body[i * 2 + 1], t, ALPHA_BODY);
         }
         if (face != null && mode >= 1) {
+            float al = mode == 3 ? ALPHA_TRACE : ALPHA_FACE;
             for (int[] l : FACE_LINES) {
-                if (mode == 1 && !eyesAndMouth(l)) continue;
-                if (l[0] == l[1]) dot(o, w, h, face[l[0] * 2], face[l[0] * 2 + 1], t, ALPHA_FACE);
-                else line(o, w, h, face[l[0] * 2], face[l[0] * 2 + 1], face[l[1] * 2], face[l[1] * 2 + 1], t, ALPHA_FACE);
+                if (mode != 2 && !eyesAndMouth(l)) continue;
+                if (l[0] == l[1]) dot(o, w, h, face[l[0] * 2], face[l[0] * 2 + 1], t, al);
+                else line(o, w, h, face[l[0] * 2], face[l[0] * 2 + 1], face[l[1] * 2], face[l[1] * 2 + 1], t, al);
             }
         }
         int b = Math.max(2, h / 60);                                  // the frame that says "puppet"
@@ -230,15 +232,58 @@ final class PuppetDraw {
         }
     }
 
-    // ---- background shift, lip gain --------------------------------------------------------------------------------------------------------
+    // ---- background movement, lip gain --------------------------------------------------------------------------------------------------------
 
-    /** The picture moved by (sx, sy) pixels (content at (x, y) appears at (x + sx, y + sy)); the edges repeat. */
-    static int[] shift(int[] base, int w, int h, float sx, float sy) {
-        if (Math.abs(sx) < 0.05f && Math.abs(sy) < 0.05f) return base;
+    /** The picture moved by the camera's movement m = {dx, dy, turn, zoom} (ShiftEstimator's model in picture pixels: content at p appears at
+     *  c + zoom * R(turn) (p - c) + (dx, dy), c the picture's centre). A plain whole-pixel shift copies pixels; anything else reads in between
+     *  (bilinear), so a turned edge stays smooth. The edges repeat. */
+    static int[] move(int[] base, int w, int h, float[] m) {
+        if (isStill(m)) return base;
         int[] o = new int[w * h];
-        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) o[y * w + x] = base[Math.max(0, Math.min(h - 1, Math.round(y - sy))) * w + Math.max(0, Math.min(w - 1, Math.round(x - sx)))];
+        boolean plain = m[2] == 0 && m[3] == 1 && m[0] == Math.round(m[0]) && m[1] == Math.round(m[1]);
+        if (plain) {
+            int sx = Math.round(m[0]), sy = Math.round(m[1]);
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) o[y * w + x] = base[Math.max(0, Math.min(h - 1, y - sy)) * w + Math.max(0, Math.min(w - 1, x - sx))];
+            return o;
+        }
+        double cx = (w - 1) / 2.0, cy = (h - 1) / 2.0, co = Math.cos(m[2]) / m[3], si = Math.sin(m[2]) / m[3];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            double ux = x - cx - m[0], uy = y - cy - m[1];
+            double px = Math.max(0, Math.min(w - 1, cx + co * ux + si * uy)), py = Math.max(0, Math.min(h - 1, cy - si * ux + co * uy));
+            int x0 = Math.min(w - 2, (int) px), y0 = Math.min(h - 2, (int) py), ax = (int) ((px - x0) * 256), ay = (int) ((py - y0) * 256), i = y0 * w + x0;
+            o[y * w + x] = PuppetPlayback.mix(PuppetPlayback.mix(base[i], base[i + 1], ax), PuppetPlayback.mix(base[i + w], base[i + w + 1], ax), ay);
+        }
         return o;
     }
+
+    /** Points (x, y pairs in picture pixels) carried by the same movement as move(); the same array when there is none. */
+    static float[] movePoints(float[] p, int w, int h, float[] m) {
+        if (p == null || isStill(m)) return p;
+        double cx = (w - 1) / 2.0, cy = (h - 1) / 2.0, co = Math.cos(m[2]) * m[3], si = Math.sin(m[2]) * m[3];
+        float[] o = new float[p.length];
+        for (int i = 0; i < p.length; i += 2) {
+            double ux = p[i] - cx, uy = p[i + 1] - cy;
+            o[i] = (float) (cx + co * ux - si * uy + m[0]); o[i + 1] = (float) (cy + si * ux + co * uy + m[1]);
+        }
+        return o;
+    }
+
+    static boolean isStill(float[] m) { return m == null || (Math.abs(m[0]) < 0.05f && Math.abs(m[1]) < 0.05f && Math.abs(m[2]) < 1e-4f && Math.abs(m[3] - 1) < 1e-4f); }
+
+    /** Camera movement in the point coder's units (the third object, two points): (CAM_ZERO + dx, CAM_ZERO + dy) in units of width / UNITS, then
+     *  (CAM_ZERO + turn * TURN_UNITS, CAM_ZERO + (zoom - 1) * ZOOM_UNITS). gw: the width the movement was measured at (pixels). */
+    static final int TURN_UNITS = 256, ZOOM_UNITS = 256;
+    static void camToUnits(float[] m, int gw, int[] units, int u) {
+        units[u] = CAM_ZERO + clamp(Math.round(m[0] * UNITS / Math.max(1, gw)));
+        units[u + 1] = CAM_ZERO + clamp(Math.round(m[1] * UNITS / Math.max(1, gw)));
+        units[u + 2] = CAM_ZERO + clamp(Math.round(m[2] * TURN_UNITS));
+        units[u + 3] = CAM_ZERO + clamp(Math.round((m[3] - 1) * ZOOM_UNITS));
+    }
+    /** The movement in picture pixels of a picture w wide from the four units at u. */
+    static float[] camFromUnits(int[] units, int u, int w) {
+        return new float[]{(units[u] - CAM_ZERO) * (w / (float) UNITS), (units[u + 1] - CAM_ZERO) * (w / (float) UNITS), (units[u + 2] - CAM_ZERO) / (float) TURN_UNITS, 1 + (units[u + 3] - CAM_ZERO) / (float) ZOOM_UNITS};
+    }
+    private static int clamp(int v) { return Math.max(-500, Math.min(500, v)); }
 
     /** Lip points that are exaggerated (face subset numbers: mouth corners 12, 13, inner lips 14, 15, outer lips 16, 17, extra lip points 22 to 29). */
     static final int[] LIPS = {12, 13, 14, 15, 16, 17, 22, 23, 24, 25, 26, 27, 28, 29};
@@ -261,7 +306,7 @@ final class PuppetDraw {
 
     /** Lines are thin, semi-transparent and contrast-adaptive, as landmark overlays usually are: where the picture underneath is light the ink is dark,
      *  where it is dark the ink is light, mixed in at ALPHA, so the line shows on any skin, hair or wall colour without hiding what is under it. */
-    static final float ALPHA_FACE = 0.62f, ALPHA_BODY = 0.5f;
+    static final float ALPHA_FACE = 0.62f, ALPHA_BODY = 0.5f, ALPHA_TRACE = 0.2f;   // TRACE: the faint trace (lines setting 3)
 
     private static void dot(int[] o, int w, int h, float x, float y, int r, float alpha) {
         int cx = Math.round(x), cy = Math.round(y);

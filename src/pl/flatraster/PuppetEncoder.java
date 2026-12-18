@@ -21,7 +21,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     private int pointsBytes, keyBytes, faceBytes, pictures;
     private boolean faceDue;                                     // a key picture was just sent: its face picture follows the points
     private final FaceAlbum.Sender album = new FaceAlbum.Sender();
-    private byte[] keyGrey; private int keyGw, keyGh; private int[] keyBox;      // the key frame's grey picture and the person's box in it (grey pixels), for the background shift
+    private byte[] keyGrey; private int keyGw, keyGh; private int[] keyBox;      // the key frame's grey picture and the person's box in it (grey pixels), for the background movement
     private volatile String keyNote = "no key picture yet", pointsNote = "no frame yet", faceNote = "no face picture yet", albumNote = "album empty";
 
     PuppetEncoder(Context ctx, long flat, int w, int h, int keySeconds, PictureEncoder.Sink sink) {
@@ -59,9 +59,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         int u = 0;
         u = put(units, u, last.face);
         u = put(units, u, last.body);
-        float[] sh = backgroundShift();                                   // grey pixels the background moved since the key picture
-        units[u++] = PuppetDraw.CAM_ZERO + Math.max(-500, Math.min(500, Math.round(sh[0] * UNITS / Math.max(1, last.gw))));
-        units[u++] = PuppetDraw.CAM_ZERO + Math.max(-500, Math.min(500, Math.round(sh[1] * UNITS / Math.max(1, last.gw))));
+        PuppetDraw.camToUnits(backgroundMove(), Math.max(1, last.gw), units, u); u += 4;   // how the background moved (shift, turn, zoom) since the key picture
         byte[] b = points.encode(present, units.length == 0 ? new int[2] : java.util.Arrays.copyOf(units, Math.max(2, u)));
         if (b == null) throw new java.io.IOException("the points could not be coded");
         sink.video(FrvWriter.POINTS, timeMs, b);
@@ -87,9 +85,9 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         return new int[]{Math.max(0, (int) ((x0 - mx) * gw)), Math.max(0, (int) ((y0 - my) * gh)), Math.min(gw, (int) Math.ceil((x1 + mx) * gw)), Math.min(gh, (int) Math.ceil((y1 + my) * gh))};
     }
 
-    /** How far the background has moved since the key picture's frame, in grey pixels. */
-    private float[] backgroundShift() {
-        if (keyGrey == null || last.grey == null || last.gw != keyGw || last.gh != keyGh) return new float[]{0, 0};
+    /** How the background has moved since the key picture's frame: {dx, dy, turn, zoom}, the shift in grey pixels (ShiftEstimator). */
+    private float[] backgroundMove() {
+        if (keyGrey == null || last.grey == null || last.gw != keyGw || last.gh != keyGh) return new float[]{0, 0, 0, 1};
         int[] a = keyBox, b = personBox(last, last.gw, last.gh), box = a;
         if (a != null && b != null) box = new int[]{Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])}; else if (b != null) box = b;
         return ShiftEstimator.estimate(keyGrey, last.grey, last.gw, last.gh, box, 10);

@@ -23,9 +23,9 @@ public class AlbumSim {
                 Flat.process(flat, y, 640, u, v, 320, 1, 640, 480, 0, false, 2, 12, 1, 0, i420, argb);
                 long ms = t * 1000L / 30; boolean key = (t - start) % keyEvery == 0;
                 if (key) { Exact.Coded c = ex.encode(flat, true); wr.write(FrvWriter.KEY, ms, c.data, 0, c.data.length); keyB += c.data.length; pts.reset(); }
-                String[] q = P.get(t).trim().split("\\s+"); int[] un = new int[62];
+                String[] q = P.get(t).trim().split("\\s+"); int[] un = new int[64];
                 for (int i = 0; i < 60; i += 2) { un[i] = (int) Math.rint(Double.parseDouble(q[i]) / 160 * PuppetDraw.UNITS); un[i + 1] = (int) Math.rint(Double.parseDouble(q[i + 1]) / 120 * PuppetDraw.UNITS * h / w); }
-                un[60] = un[61] = PuppetDraw.CAM_ZERO;
+                un[60] = un[61] = un[62] = un[63] = PuppetDraw.CAM_ZERO;
                 byte[] b = pts.encode(new int[]{1, 0, 1}, un); wr.write(FrvWriter.POINTS, ms, b, 0, b.length); ptB += b.length; pics++;
                 float[] fp = PuppetDraw.unitsToPixels(un, 0, PuppetDraw.FACE, true, w);
                 byte[] fc = key ? album.key(det, 320, 240, fp, w, h) : album.picture(det, 320, 240, fp, w, h, ms);
