@@ -378,10 +378,27 @@ final class PuppetDraw {
     }
     private static int clamp(int v) { return Math.max(-500, Math.min(500, v)); }
 
+    /** Tremble taken out of recorded points (0.38). The player has the whole file, so it can look at the pictures before and after: where a point
+     *  steps out and back (its offset from the middle of its neighbours is small), that zig-zag is the detector's tremble and is removed; where it
+     *  moves on (a large offset: a real movement, a mouth opening), it is kept. Full removal below CALM_A of the width, none above CALM_B, a straight
+     *  fall between. Returns b itself if a neighbour is missing. a, b, c: one object's points at three recorded pictures in a row. */
+    static final float CALM_A = 0.004f, CALM_B = 0.012f;
+    static float[] calm(float[] a, float[] b, float[] c, int w) {
+        if (a == null || b == null || c == null || a.length != b.length || c.length != b.length) return b;
+        float lo = CALM_A * w, hi = CALM_B * w, k = 0;
+        float[] o = b.clone();
+        for (int i = 0; i < b.length; i += 2) {
+            float dx = b[i] - (a[i] + c[i]) / 2, dy = b[i + 1] - (a[i + 1] + c[i + 1]) / 2, d = (float) Math.hypot(dx, dy);
+            k = d <= lo ? 1 : d >= hi ? 0 : (hi - d) / (hi - lo);
+            o[i] -= k * dx; o[i + 1] -= k * dy;
+        }
+        return o;
+    }
+
     /** Lip points that are exaggerated (face subset numbers: mouth corners 12, 13, inner lips 14, 15, outer lips 16, 17, extra lip points 22 to 29). */
     static final int[] LIPS = {12, 13, 14, 15, 16, 17, 22, 23, 24, 25, 26, 27, 28, 29};
     /** How much the mouth movement is exaggerated when playing (the Lip movement setting): 1 as recorded. The movement is real but small at 160 x 120. */
-    static volatile float lipGain = 1.6f;
+    static volatile float lipGain = 1.3f;   // 1.6 until 0.37; 0.38: 1.3, the face picture shows the mouth now and 1.6 folded the mesh (lipsStrongerSafe)
 
     /** The face points with the lips' movement since the key picture multiplied: up and down by `gain`, sideways by half as much extra. */
     static float[] lipsStronger(float[] ref, float[] cur, float gain) {
@@ -390,6 +407,35 @@ final class PuppetDraw {
         float gx = 1 + 0.5f * (gain - 1);
         for (int i : LIPS) { o[2 * i] = ref[2 * i] + gx * (cur[2 * i] - ref[2 * i]); o[2 * i + 1] = ref[2 * i + 1] + gain * (cur[2 * i + 1] - ref[2 * i + 1]); }
         return o;
+    }
+
+    /** As lipsStronger, but never folding the face (0.38): on a public talking-head clip the gain 1.6 nearly tripled the face triangles that lie the
+     *  other way round in the key (8 to 21 in 42 pictures; 2.4: 94), and a folded triangle shows the key's picture turned inside out. The gain is
+     *  lowered for this picture, step by step towards 1, until no more triangles fold than with the points as recorded. */
+    static float[] lipsStrongerSafe(float[] ref, float[] cur, float gain) {
+        if (cur == null || ref == null || ref.length != cur.length || cur.length < 60 || gain <= 1f) return lipsStronger(ref, cur, gain);
+        int plain = folds(ref, cur);
+        for (int step = 0; step < 6; step++) {
+            float[] o = lipsStronger(ref, cur, gain);
+            if (folds(ref, o) <= plain) return o;
+            gain = 1 + (gain - 1) * 0.6f;
+        }
+        return cur;
+    }
+
+    /** Triangles of the present face points (Delaunay over the 30 face points) whose corners lie the other way round in the key's points. */
+    static int folds(float[] ref, float[] cur) {
+        int n = 30; double[] x = new double[n], y = new double[n];
+        for (int i = 0; i < n; i++) { x[i] = cur[2 * i]; y[i] = cur[2 * i + 1]; }
+        int[] t = delaunay(x, y, n); if (t == null) return 0;
+        int f = 0;
+        for (int i = 0; i < t.length; i += 3) {
+            int A = t[i], B = t[i + 1], C = t[i + 2];
+            double oc = (x[B] - x[A]) * (y[C] - y[A]) - (y[B] - y[A]) * (x[C] - x[A]);
+            double orr = (ref[2 * B] - ref[2 * A]) * (ref[2 * C + 1] - ref[2 * A + 1]) - (ref[2 * B + 1] - ref[2 * A + 1]) * (ref[2 * C] - ref[2 * A]);
+            if (oc * orr < 0) f++;
+        }
+        return f;
     }
 
     private static void addPairs(java.util.List<float[]> cur, java.util.List<float[]> ref, float[] c, float[] r) {

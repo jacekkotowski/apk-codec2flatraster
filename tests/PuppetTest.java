@@ -136,6 +136,20 @@ public class PuppetTest {
             float[] st = PuppetDraw.lipsStronger(ref, cr, 2f);
             check(Math.abs((st[2 * 15 + 1] - st[2 * 14 + 1]) - (cr[2 * 15 + 1] - cr[2 * 14 + 1]) * 2 - (ref[2 * 15 + 1] - ref[2 * 14 + 1]) * (1 - 2)) < 0.01 && st[2 * 3] == cr[2 * 3], "lip gain: the mouth opening is doubled, other points stay");
             check(PuppetDraw.lipsStronger(ref, cr, 1f) == cr, "lip gain 1 leaves the points as recorded");
+            // 0.38: the guard against folding, the calmer points, the defaults
+            float[] open = ref.clone(); open[2 * 15 + 1] += 4; open[2 * 17 + 1] += 4; open[2 * 28 + 1] += 4; open[2 * 29 + 1] += 4; open[2 * 24 + 1] += 4; open[2 * 25 + 1] += 4; open[2 * 14 + 1] -= 1;
+            float[] wild = PuppetDraw.lipsStronger(ref, open, 2.4f), safe = PuppetDraw.lipsStrongerSafe(ref, open, 2.4f);
+            check(PuppetDraw.folds(ref, wild) > PuppetDraw.folds(ref, open) && PuppetDraw.folds(ref, safe) <= PuppetDraw.folds(ref, open), "lip gain: the guard keeps the exaggerated mouth from folding the face (" + PuppetDraw.folds(ref, wild) + " folded triangles unguarded, " + PuppetDraw.folds(ref, safe) + " guarded, " + PuppetDraw.folds(ref, open) + " as recorded)");
+            float[] opening = ref.clone(); for (int i : new int[]{15, 17, 24, 25, 28, 29}) opening[2 * i + 1] += 1;   // the lower lip down by a pixel
+            float[] mild = PuppetDraw.lipsStrongerSafe(ref, opening, 1.3f);
+            check(PuppetDraw.folds(ref, PuppetDraw.lipsStronger(ref, opening, 1.3f)) == 0 && java.util.Arrays.equals(mild, PuppetDraw.lipsStronger(ref, opening, 1.3f)), "lip gain: where nothing folds the guard changes nothing");
+            float[] cross = PuppetDraw.lipsStrongerSafe(ref, cr, 1.3f);
+            check(PuppetDraw.folds(ref, cross) <= PuppetDraw.folds(ref, cr), "lip gain: an inner lip pushed past the outer one is not pushed further (" + PuppetDraw.folds(ref, PuppetDraw.lipsStronger(ref, cr, 1.3f)) + " folds unguarded, " + PuppetDraw.folds(ref, cross) + " guarded)");
+            float[] pa = ref.clone(), pb = ref.clone(), pc = ref.clone(); pb[0] += 0.3f; pb[3] -= 0.3f; pb[10] += 3f; pc[10] += 6f;   // point 0: a tremble; point 5: a movement on
+            float[] cm = PuppetDraw.calm(pa, pb, pc, w);
+            check(Math.abs(cm[0] - ref[0]) < 1e-4 && Math.abs(cm[3] - ref[3]) < 1e-4 && Math.abs(cm[10] - pb[10]) < 1e-4, "calm points: a 0.3 pixel zig-zag is taken out, a steady movement stays");
+            check(PuppetDraw.calm(null, pb, pc, w) == pb, "calm points: without a neighbour the points stay as recorded");
+            check(PuppetDraw.lipGain == 1.3f && PuppetPlayback.calmPoints, "defaults: lip gain 1.3, calm points on");
         }
         // the person cut-out: the background becomes a coarse colour map, the person keeps the filter's colours
         byte[] mask = new byte[w * h];

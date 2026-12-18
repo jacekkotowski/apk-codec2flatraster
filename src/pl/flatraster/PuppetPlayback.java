@@ -65,6 +65,23 @@ final class PuppetPlayback implements java.io.Closeable {
                 }
             }
         } finally { ex.close(); pd.close(); }
+        if (calmPoints) for (Seg s : segs) calm(s);
+    }
+
+    /** Takes the detector's tremble out of the points (PuppetDraw.calm, 0.38): each recorded picture against the one before and after it, within
+     *  CALM_GAP_MS; the first picture after a key (the key's own points) is left as it is. calmPoints false: as recorded (tests, measurements). */
+    static volatile boolean calmPoints = true;
+    static final long CALM_GAP_MS = 400;
+    private void calm(Seg s) {
+        int n = s.pics.size(); float[][] f = new float[n][], b = new float[n][];
+        for (int i = 0; i < n; i++) {
+            Pic p = s.pics.get(i); f[i] = p.face; b[i] = p.body;
+            if (i == 0 || i + 1 >= n) continue;
+            Pic a = s.pics.get(i - 1), c = s.pics.get(i + 1);
+            if (p.t - a.t > CALM_GAP_MS || c.t - p.t > CALM_GAP_MS) continue;
+            f[i] = PuppetDraw.calm(a.face, p.face, c.face, w); b[i] = PuppetDraw.calm(a.body, p.body, c.body, w);
+        }
+        for (int i = 0; i < n; i++) { s.pics.get(i).face = f[i]; s.pics.get(i).body = b[i]; }
     }
 
     boolean empty() { return segs.isEmpty(); }
@@ -109,7 +126,7 @@ final class PuppetPlayback implements java.io.Closeable {
         }
         int[] base = PuppetDraw.move(px, w, h, cam);                          // the background follows the camera (shift, turn, zoom); the person is moved by the points
         float[] rf = PuppetDraw.movePoints(ref, w, h, cam), rb = PuppetDraw.movePoints(s.refBody, w, h, cam);
-        float[] fs = PuppetDraw.lipsStronger(ref, face, PuppetDraw.lipGain);
+        float[] fs = PuppetDraw.lipsStrongerSafe(ref, face, PuppetDraw.lipGain);
         int[] moved = s.mask != null ? PuppetDraw.warpLayered(base, PuppetDraw.moveMask(s.mask, w, h, cam), PuppetDraw.move(s.room, w, h, cam), w, h, rf, rb, fs, body)
                 : PuppetDraw.warp(base, w, h, rf, rb, fs, body);               // without a mask (a key without cut-out): one layer, as in 0.36
         return PuppetDraw.draw(moved, w, h, fs, body);

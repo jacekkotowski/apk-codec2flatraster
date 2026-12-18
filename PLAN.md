@@ -4,6 +4,7 @@ Last updated: 2026-12-17 (0.31: Puppet face picture; 0.30: triangle mesh; next: 
 
 ## Start here
 
+- **0.38 (2026-12-18): the smaller steps: calm points, lip exaggeration that does not fold.** The owner asked for steps 3 and 4 of the analysis too. Player only; files unchanged. Built and tested on a computer; **not run on a phone**. Measurements: "0.38" below.
 - **0.37 (2026-12-18): less distortion in Puppet: two layers, and a full picture when the head turns.** The owner asked to think deeper about distortions and then to do the two steps proposed: (1) send the person mask with each key picture so the player moves the person and not the room; (2) a key picture when the head turns away from the key's pose. Built and tested on a computer; **not run on a phone**. Measurements and what to look at on the phone: "0.37" below.
 - **0.36 (2026-12-18): the Puppet background follows turns and zooms; faint lines.** The owner asked for it after 0.35 (0.34 and 0.35 helped Exact, but Puppet's background between key pictures moved by a shift only). Also asked: lines almost transparent, a slight trace. Built and tested on a computer; **not run on a phone**. Puppet recordings of 0.35 and older no longer play. Measurements and what to look at on the phone: "0.36" below.
 - **0.35 (2026-12-18): borders follow big hand-held moves with turns and zooms.** The owner asked to handle big hand-held moves with rotation. The motion model is now shift, turn and zoom (`globalModel`), with a second movement for blocks the first leaves unmatched (a person and the room behind them move differently when the phone moves: what the phone clip of `tools/pan` showed), unmatched blocks carried by the whole movement (no square steps), and the Exact coder's delta moved the same way (file version 6, `jni/flatmove.h`). Built and tested on a computer; **not run on a phone**. Exact recordings of 0.34 and older no longer play. Measurements and what to look at on the phone: "0.35" below.
@@ -102,6 +103,28 @@ Last updated: 2026-12-17 (0.31: Puppet face picture; 0.30: triangle mesh; next: 
 - 0.11, the owner's exact idea: a brand-new palette every picture, each new colour shown as the nearest colour of the previous picture if within a threshold. Borders 0.92 to 0.99x ideal. Stream at threshold 16 (and 28): still 1.91 (1.91), drift 3.71 (3.91), soft moving 3.61 (3.45), light change 3.60 (3.51) kbps, against 1.45, 3.30, 3.03, 3.33 with locked colours. A fresh palette lands slightly differently on each noisy picture, which moves borders a little every time.
 
 None of this is measured on real footage yet. Next measurement: the same tests on clips from the phone.
+
+## 0.38: calm points, lip gain without folding (2026-12-18)
+
+3. **Calm points.** `PuppetDraw.calm`: the player has the whole file, so for each recorded picture it compares every point with the middle of the same point one picture before and after (within 400 ms). An offset below 0.4% of the width (0.64 pixels at 160) is taken as tremble and removed; above 1.2% (1.9 pixels) it is a real movement and kept; a straight fall between. The first picture after a key is left alone (the warp's reference).
+4. **Lip gain.** A folded triangle (corners the other way round than in the key) shows the key's picture turned inside out. `lipsStrongerSafe` lowers the gain for a picture, by steps of 0.6 towards 1, until no more of the 30 face points' triangles fold than with the points as recorded. Default gain 1.3 (new choice "A little stronger"); 1.6 was the default from 0.29, chosen when the mouth was only drawn lines.
+
+Measured with `tools/layer/Steps.java` and `measure_steps.py` (in `tools/layer/run.sh`): the clip's points quantized as the coder sends them (width/320), every 5th frame (6 a second) and every 15th (2 a second) from frame 30, two-layer warp from the key, against the real person on the key's room. Zig-zag: mean offset of each face point from the middle of its neighbours. Change beyond the real face: how much more the warped face box changes from picture to picture than the real one does.
+
+| 6 a second | zig-zag | folded triangles (42 pictures) | face box | mouth box | change beyond real |
+|-|-|-|-|-|-|
+| as recorded, gain 1 | 0.62 | 8 | 12.16 | 6.46 | -0.14 |
+| calm | 0.43 | 7 | 12.33 | 6.63 | -0.78 |
+| gain 1.3 | | 7 | 12.36 | 7.92 | 0.02 |
+| gain 1.6 (0.37's default) | | 21 | 12.60 | 8.78 | 0.23 |
+| gain 2.4 | | 94 | 13.29 | 9.40 | 0.85 |
+| gain 1.6 guarded | | 7 | 12.56 | 8.65 | 0.22 |
+| gain 2.4 guarded | | 7 | 12.79 | 8.98 | 0.39 |
+| calm, gain 1.3 guarded (0.38's default) | 0.43 | 7 | 12.51 | 7.92 | -0.60 |
+
+At 2 a second calming does little (zig-zag 2.03 to 1.93: at that rate most of the zig-zag is real movement); gain 1.6 folded 5 triangles in 14 pictures, guarded 2 as without gain. The mouth error grows with any gain because the measure compares with the real mouth: the exaggeration is a choice of taste, the guard only removes its breakage.
+
+On the phone: play back a Puppet recording with each Lip movement choice; does the mouth look natural at "A little stronger"? Is the face calmer than in 0.37 when the head is still?
 
 ## 0.37: two layers and key pictures when the head turns (2026-12-18)
 

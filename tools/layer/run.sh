@@ -26,3 +26,14 @@ T = [i for i in range(0, len(F), 3) if i != key and ok[i]]; np.save('T.npy', np.
 open('pts.txt', 'w').write('\n'.join(' '.join('%.3f' % v for v in np.concatenate([P[i], B[i]])) for i in [key] + T) + '\n')"
 java -Djava.library.path=cls -cp cls pl.flatraster.LayerCmp 2>&1 | grep -v "^Picked up"
 python3 -I ../measure.py
+# 0.38: calm points and the lip gain guard (Steps.java, measure_steps.py), at 6 and 2 pictures a second
+python3 -I -c "
+import numpy as np
+P = np.load('pts.npy'); B = np.load('body.npy')
+open('allpts.txt', 'w').write('\n'.join('nan' if np.isnan(P[i, 0]) or np.isnan(B[i, 0]) else ' '.join('%.3f' % v for v in np.concatenate([P[i], B[i]])) for i in range(len(P))) + '\n')"
+javac -nowarn -cp cls -d cls ../Steps.java 2>&1 | grep -v "^Picked up" || true
+for n in 5 15; do
+    echo "== every $n frames"
+    java -Djava.library.path=cls -cp cls pl.flatraster.Steps $n 2>&1 | grep -v "^Picked up"
+    python3 -I ../measure_steps.py raw calm g1.3 g1.6 g2.4 safe1.6 safe2.4 calm_safe1.6 calm_safe1.3
+done
