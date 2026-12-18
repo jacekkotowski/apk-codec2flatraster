@@ -314,6 +314,71 @@ public class PuppetTest {
             PuppetPlayback.useAlbum = true;
             p0.close(); p1.close(); p2.close();
         }
+        // 0.37: two layers. The key's person mask is sent (MASK packet), the room is filled where the person was, the person is moved by the points
+        // and the room only by the camera
+        {
+            byte[] pm = new byte[w * h];
+            for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) { double dx = (xx - 80) / 26.0, dy = (yy - 72) / 40.0; pm[yy * w + xx] = (byte) (dx * dx + dy * dy < 1 || (yy > 100 && Math.abs(xx - 80) < 40) ? 1 : 0); }
+            byte[] mc = PuppetDraw.encodeMask(pm, w, h);
+            check(mc != null && mc.length < 150 && java.util.Arrays.equals(PuppetDraw.decodeMask(mc, w, h), pm), "person mask: " + (mc == null ? -1 : mc.length) + " bytes, decodes exactly");
+            int blk = PuppetDraw.keyBlock(w); int[] room0 = new int[w * h];
+            for (int i = 0; i < room0.length; i++) { int sqx = (i % w) / blk, sqy = (i / w) / blk; room0[i] = 0xff000000 | ((sqx * 37 + sqy * 91) % 200 + 30) * 0x10101; }   // a coarse room: one colour a square
+            int[] keyP = room0.clone(); for (int i = 0; i < keyP.length; i++) if (pm[i] != 0) keyP[i] = SKIN;
+            int[] filled = PuppetDraw.fillBackground(keyP, pm, w, h, blk);
+            boolean roomKept = true, noSkin = true; int sameAsSquare = 0, inside = 0; int sqw = (w + blk - 1) / blk; boolean[] sqRoom = new boolean[sqw * ((h + blk - 1) / blk)];
+            for (int i = 0; i < pm.length; i++) if (pm[i] == 0) sqRoom[(i / w) / blk * sqw + (i % w) / blk] = true;
+            for (int i = 0; i < filled.length; i++) { if (pm[i] == 0) roomKept &= filled[i] == keyP[i]; else { noSkin &= filled[i] != SKIN; if (sqRoom[(i / w) / blk * sqw + (i % w) / blk]) { inside++; if (filled[i] == room0[i]) sameAsSquare++; } } }
+            check(roomKept && noSkin, "room fill: the room stays, no person pixel is left");
+            check(inside > 0 && sameAsSquare == inside, "room fill: a person pixel takes its own square's room colour where the square has room (" + sameAsSquare + " of " + inside + ")");
+            float[] rf = realFace(80, 66), cf = realFace(88, 66);                   // the head moved 8 pixels to the right
+            int[] one = PuppetDraw.warp(keyP, w, h, rf, null, cf, null), two = PuppetDraw.warpLayered(keyP, pm, filled, w, h, rf, null, cf, null);
+            int dragged1 = 0, dragged2 = 0, roomN = 0;
+            for (int yy = 30; yy < 100; yy++) for (int xx = 20; xx < 140; xx++) {
+                int i = yy * w + xx; boolean nearHead = Math.abs(xx - 84) < 50; if (!nearHead) continue;
+                boolean personNow = false; { double dx = (xx - 88) / 26.0, dy = (yy - 72) / 40.0; personNow = dx * dx + dy * dy < 1; }
+                boolean personThen = pm[i] != 0; if (personNow || personThen) continue;
+                roomN++; if (one[i] != room0[i]) dragged1++; if (two[i] != room0[i]) dragged2++;
+            }
+            check(dragged2 == 0 && dragged1 > 20, "two layers: the room beside the head stays where it was (" + dragged2 + " of " + roomN + " pixels changed; one layer: " + dragged1 + ")");
+            int uncovered = 72 * w + 56; boolean wasPerson = pm[uncovered] != 0; double ux = (56 - 88) / 26.0, uy = 0;
+            check(wasPerson && ux * ux + uy * uy >= 1 && two[uncovered] == filled[uncovered] && two[uncovered] != SKIN, "two layers: where the head was, the room shows (one layer: " + (one[uncovered] == SKIN ? "skin" : "other") + ")");
+            int c = 66 * w + 88; check(two[c] == SKIN, "two layers: the head shows where it moved to");
+            // the stretch measure: nothing for a move, turn and scale in the picture; a lot for a head turned to one side
+            float[] mv = realFace(80, 66), mvd = new float[60]; double an = Math.toRadians(12), sc = 1.15;
+            for (int i = 0; i < 30; i++) { double x = mv[2 * i] - 80, y = mv[2 * i + 1] - 66; mvd[2 * i] = (float) (90 + sc * (Math.cos(an) * x - Math.sin(an) * y)); mvd[2 * i + 1] = (float) (60 + sc * (Math.sin(an) * x + Math.cos(an) * y)); }
+            float[] yawed = mv.clone(); for (int i = 0; i < 30; i++) { float x = mv[2 * i] - 80; yawed[2 * i] = 80 + (x > 0 ? 0.5f : 1.2f) * x + 4; }   // the near side wider, the far side narrower
+            double s0 = PuppetDraw.stretch(mv, mvd), s1 = PuppetDraw.stretch(mv, yawed);
+            check(s0 >= 0 && s0 < 0.01 && s1 > PuppetDraw.STRETCH_KEY, String.format("head stretch: %.3f after a move, turn and scale; %.3f after turning to one side (key at %.2f)", s0, s1, PuppetDraw.STRETCH_KEY));
+            check(PuppetDraw.stretch(null, mv) < 0, "head stretch: no face, no measure");
+            // through a file: KEY, MASK, POINTS at 0 and 500 (head 8 pixels to the right); the player of the file without MASK drags the room
+            byte[][] fl = new byte[2][];
+            for (int withMask = 0; withMask < 2; withMask++) {
+                ByteArrayOutputStream fb = new ByteArrayOutputStream(); FrvWriter fw2 = new FrvWriter(fb, FrvWriter.PUPPET, w, h, FrvReader.BITSTREAM, 9);
+                Exact fex = new Exact(w, h); Exact.Coded kc = fex.encodeMasked(flat, pm, blk); fex.close();
+                fw2.write(FrvWriter.KEY, 0, kc.data, 0, kc.data.length);
+                if (withMask == 1) fw2.write(FrvWriter.MASK, 0, mc, 0, mc.length);
+                Points pe = new Points(PuppetDraw.SIZES);
+                for (int k = 0; k < 2; k++) {
+                    float[] f = k == 0 ? rf : cf; int[] un = new int[64];
+                    for (int i = 0; i < 60; i++) un[i] = (int) Math.rint(f[i] * PuppetDraw.UNITS / w);
+                    un[60] = un[61] = un[62] = un[63] = PuppetDraw.CAM_ZERO;
+                    byte[] pb = pe.encode(new int[]{1, 0, 1}, un); fw2.write(FrvWriter.POINTS, k * 500, pb, 0, pb.length);
+                }
+                pe.close(); fw2.close(); fl[withMask] = fb.toByteArray();
+            }
+            FrvReader mr = new FrvReader(fl[1]); boolean hasMask = false; for (FrvReader.Packet p : mr.packets) hasMask |= p.type == FrvWriter.MASK;
+            check(hasMask && mr.skippedBytes == 0, "a file with a MASK packet reads with nothing skipped");
+            int keepLines = PuppetDraw.lines; PuppetDraw.lines = 0;
+            PuppetPlayback p0 = new PuppetPlayback(new FrvReader(fl[0])), p1 = new PuppetPlayback(mr);
+            int[] a0 = p0.frameAt(0), b0 = p0.frameAt(500), a1 = p1.frameAt(0), b1 = p1.frameAt(500); PuppetDraw.lines = keepLines;
+            int ch0 = 0, ch1 = 0;
+            for (int yy = 30; yy < 100; yy++) for (int xx = 30; xx < 140; xx++) {
+                int i = yy * w + xx; double dx = (xx - 88) / 26.0, dy = (yy - 72) / 40.0; if (dx * dx + dy * dy < 1.2 || pm[i] != 0) continue;
+                if (a0[i] != b0[i]) ch0++; if (a1[i] != b1[i]) ch1++;
+            }
+            check(ch1 == 0 && ch0 > 20, "playback with the mask: the room beside the moving head does not move (" + ch1 + " pixels; without the mask " + ch0 + ")");
+            p0.close(); p1.close();
+        }
         // the Puppet lines setting: none, mouth and eyes, all
         float[] fc = realFace(80, 70), bd = {60, 105, 100, 105, 50, 112, 110, 112, 45, 118, 115, 118, 62, 119, 98, 119};
         int[] grey = new int[w * h]; java.util.Arrays.fill(grey, 0xff808080);

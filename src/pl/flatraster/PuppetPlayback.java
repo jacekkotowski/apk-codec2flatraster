@@ -13,7 +13,7 @@ final class PuppetPlayback implements java.io.Closeable {
     /** One recorded picture of a segment (the pictures after one key picture): time, face (30 points) and body (8), in picture pixels, or null; cam: the background's movement {dx, dy, turn, zoom}, the shift in pixels. */
     private static final class Pic { long t; float[] face, body; float[] cam = {0, 0, 0, 1}; }
     /** A key picture and the pictures that follow it. ref*: the first face and body points after the key (what the key picture shows). */
-    private static final class Seg { long t; int[] px, keyPx; final List<Pic> pics = new ArrayList<>(); float[] refFace, refBody; int idx, baseEntry = -1; byte[] faceData; }
+    private static final class Seg { long t; int[] px, keyPx, room; byte[] mask; final List<Pic> pics = new ArrayList<>(); float[] refFace, refBody; int idx, baseEntry = -1; byte[] faceData; }
     /** The face album (0.32): every face picture and album entry of the file; a frame shows the one nearest to its points. useAlbum false: key faces only (tests, measurements). */
     private final List<FaceAlbum.Entry> album = new ArrayList<>();
     static volatile boolean useAlbum = true;
@@ -35,6 +35,9 @@ final class PuppetPlayback implements java.io.Closeable {
                 if (p.type == FrvWriter.KEY) {
                     if (!ex.decode(FrvWriter.KEY, p.data, px)) continue;
                     cur = new Seg(); cur.t = p.timeMs; cur.px = px.clone(); cur.keyPx = px.clone(); cur.idx = segs.size(); segs.add(cur); pd.reset();
+                } else if (p.type == FrvWriter.MASK && cur != null && cur.mask == null && cur.pics.isEmpty()) {   // the key's person mask: two layers (0.37)
+                    byte[] m = PuppetDraw.decodeMask(p.data, w, h);
+                    if (m != null) { cur.mask = m; cur.room = PuppetDraw.fillBackground(cur.keyPx, m, w, h, PuppetDraw.keyBlock(w)); }
                 } else if (p.type == FrvWriter.FACE && cur != null && cur.refFace != null && p.data.length > 1) {
                     boolean entry = (p.data[0] & 128) != 0; int ed = p.data[0] & 127;
                     float[] at = entry ? (cur.pics.isEmpty() ? null : cur.pics.get(cur.pics.size() - 1).face) : cur.refFace;   // an entry follows the points of its own picture
@@ -107,7 +110,8 @@ final class PuppetPlayback implements java.io.Closeable {
         int[] base = PuppetDraw.move(px, w, h, cam);                          // the background follows the camera (shift, turn, zoom); the person is moved by the points
         float[] rf = PuppetDraw.movePoints(ref, w, h, cam), rb = PuppetDraw.movePoints(s.refBody, w, h, cam);
         float[] fs = PuppetDraw.lipsStronger(ref, face, PuppetDraw.lipGain);
-        int[] moved = PuppetDraw.warp(base, w, h, rf, rb, fs, body);
+        int[] moved = s.mask != null ? PuppetDraw.warpLayered(base, PuppetDraw.moveMask(s.mask, w, h, cam), PuppetDraw.move(s.room, w, h, cam), w, h, rf, rb, fs, body)
+                : PuppetDraw.warp(base, w, h, rf, rb, fs, body);               // without a mask (a key without cut-out): one layer, as in 0.36
         return PuppetDraw.draw(moved, w, h, fs, body);
     }
 

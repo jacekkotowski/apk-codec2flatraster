@@ -17,6 +17,13 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     private final int w, h;
     private long lastKeyMs = -1;
     private boolean forceKey = true;
+    /** The Full picture when the head turns setting (0.37, on by default): a key picture also when the head has turned or bent away from the key's
+     *  (PuppetDraw.stretch above PuppetDraw.STRETCH_KEY), at least max(TURN_GAP_MS, a quarter of the key interval) after the last one. */
+    static volatile boolean turnKeys = true;
+    static final long TURN_GAP_MS = 2000;
+    private float[] keyFace;                                     // the face points (picture fractions) sent with the key picture
+    private boolean turnDue;                                     // the last frame's face is stretched too far from the key's: the next picture is a key
+    private int turnKeyCount;
     private Landmarks.Result last = new Landmarks.Result();
     private int pointsBytes, keyBytes, faceBytes, pictures;
     private boolean faceDue;                                     // a key picture was just sent: its face picture follows the points
@@ -34,25 +41,31 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     }
 
     @Override public int codec() { return FrvWriter.PUPPET; }
-    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + faceNote + ", " + albumNote + ", " + pointsNote + ", " + pictures + " pictures, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found"); }
+    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + faceNote + ", " + albumNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found"); }
 
     @Override public void cameraFrame(Image img, int rotation, boolean mirror, long timeMs) {
-        boolean keyDue = forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs;      // the person mask is only needed for a key picture
+        turnDue = turnKeys && lastKeyMs >= 0 && timeMs - lastKeyMs >= Math.max(TURN_GAP_MS, keyMs / 4) && PuppetDraw.stretch(inPixels(keyFace), inPixels(last.face)) > PuppetDraw.STRETCH_KEY;
+        boolean keyDue = forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue;      // the person mask is only needed for a key picture
         try { last = marks.detect(img, rotation, mirror, timeMs, keyDue); pointsNote = "points ok"; }
         catch (Throwable e) { last = new Landmarks.Result(); pointsNote = "POINTS FAILED: " + e; }   // a frame the models fail on counts as "nobody found", and the status line says why
     }
 
     @Override public void encode(byte[] i420, long timeMs) throws java.io.IOException {
-        if (forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs) {
-            Exact.Coded c = null;
-            if (last.mask != null) c = ex.encodeMasked(flat, pictureMask(last), Math.max(4, w / 20));   // the person as seen, the background as a coarse colour map
+        if (forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue) {
+            if (turnDue && !forceKey && lastKeyMs >= 0 && timeMs - lastKeyMs < keyMs) turnKeyCount++;
+            turnDue = false;
+            Exact.Coded c = null; byte[] pm = null;
+            if (last.mask != null) { pm = pictureMask(last); c = ex.encodeMasked(flat, pm, PuppetDraw.keyBlock(w)); }   // the person as seen, the background as a coarse colour map
+            if (c == null) pm = null;
             keyNote = c != null ? "key with cut-out (" + last.maskNote + ")" : "key WITHOUT cut-out: " + last.maskNote;
             if (c == null) c = ex.encode(flat, true);
             if (c == null) throw new java.io.IOException("the key picture could not be coded");
             sink.video(FrvWriter.KEY, timeMs, c.data);
-            keyBytes += c.data.length; lastKeyMs = timeMs; forceKey = false; faceDue = true;
+            keyBytes += c.data.length;
+            byte[] mk = pm != null ? PuppetDraw.encodeMask(pm, w, h) : null;          // the person mask, so the player moves the person and not the room (0.37)
+            if (mk != null) { sink.video(FrvWriter.MASK, timeMs, mk); keyBytes += mk.length; } lastKeyMs = timeMs; forceKey = false; faceDue = true;
             points.reset();
-            keyGrey = last.grey; keyGw = last.gw; keyGh = last.gh; keyBox = personBox(last, last.gw, last.gh);
+            keyGrey = last.grey; keyGw = last.gw; keyGh = last.gh; keyBox = personBox(last, last.gw, last.gh); keyFace = last.face;
         }
         int[] present = {last.face != null ? 1 : 0, last.body != null ? 1 : 0, 1};
         int[] units = new int[PuppetDraw.SIZES[0] * 2 + PuppetDraw.SIZES[1] * 2 + PuppetDraw.SIZES[2] * 2];
@@ -91,6 +104,14 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         int[] a = keyBox, b = personBox(last, last.gw, last.gh), box = a;
         if (a != null && b != null) box = new int[]{Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])}; else if (b != null) box = b;
         return ShiftEstimator.estimate(keyGrey, last.grey, last.gw, last.gh, box, 10);
+    }
+
+    /** Face points from picture fractions to pixels (x and y then have the same scale, as a turn of the head in the picture needs), or null. */
+    private float[] inPixels(float[] f) {
+        if (f == null) return null;
+        float[] o = new float[f.length];
+        for (int i = 0; i < f.length; i += 2) { o[i] = f[i] * w; o[i + 1] = f[i + 1] * h; }
+        return o;
     }
 
     /** The models' mask (mw x mh) at the picture's size, nearest pixel. */

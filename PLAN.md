@@ -4,6 +4,7 @@ Last updated: 2026-12-17 (0.31: Puppet face picture; 0.30: triangle mesh; next: 
 
 ## Start here
 
+- **0.37 (2026-12-18): less distortion in Puppet: two layers, and a full picture when the head turns.** The owner asked to think deeper about distortions and then to do the two steps proposed: (1) send the person mask with each key picture so the player moves the person and not the room; (2) a key picture when the head turns away from the key's pose. Built and tested on a computer; **not run on a phone**. Measurements and what to look at on the phone: "0.37" below.
 - **0.36 (2026-12-18): the Puppet background follows turns and zooms; faint lines.** The owner asked for it after 0.35 (0.34 and 0.35 helped Exact, but Puppet's background between key pictures moved by a shift only). Also asked: lines almost transparent, a slight trace. Built and tested on a computer; **not run on a phone**. Puppet recordings of 0.35 and older no longer play. Measurements and what to look at on the phone: "0.36" below.
 - **0.35 (2026-12-18): borders follow big hand-held moves with turns and zooms.** The owner asked to handle big hand-held moves with rotation. The motion model is now shift, turn and zoom (`globalModel`), with a second movement for blocks the first leaves unmatched (a person and the room behind them move differently when the phone moves: what the phone clip of `tools/pan` showed), unmatched blocks carried by the whole movement (no square steps), and the Exact coder's delta moved the same way (file version 6, `jni/flatmove.h`). Built and tested on a computer; **not run on a phone**. Exact recordings of 0.34 and older no longer play. Measurements and what to look at on the phone: "0.35" below.
 - **0.34 (2026-12-18): colour borders follow the camera (motion compensation).** The owner saw on the phone with 0.33 that when the camera moves, the colour borders fray and fall apart. Cause: the filter's hold (a pixel keeps its old colour unless a new one fits clearly better, `HOLD`) took the old colour at the same place of the screen, so under a moving camera it kept colours that had already moved away. Now `flat_run` estimates the motion between pictures (light matched first, then the whole picture's shift, then a vector per block near that shift) and carries the old colours, and the "Ignore" history, along the vectors; the Exact coder codes each delta against the previous picture moved by the shift. Built and tested on a computer; **not run on a phone**. Exact recordings of 0.33 and older no longer play (file version 5). Not helped: big hand-held turns of a selfie camera (rotation, perspective). Measurements and what to look at on the phone: "0.34" below.
@@ -101,6 +102,38 @@ Last updated: 2026-12-17 (0.31: Puppet face picture; 0.30: triangle mesh; next: 
 - 0.11, the owner's exact idea: a brand-new palette every picture, each new colour shown as the nearest colour of the previous picture if within a threshold. Borders 0.92 to 0.99x ideal. Stream at threshold 16 (and 28): still 1.91 (1.91), drift 3.71 (3.91), soft moving 3.61 (3.45), light change 3.60 (3.51) kbps, against 1.45, 3.30, 3.03, 3.33 with locked colours. A fresh palette lands slightly differently on each noisy picture, which moves borders a little every time.
 
 None of this is measured on real footage yet. Next measurement: the same tests on clips from the phone.
+
+## 0.37: two layers and key pictures when the head turns (2026-12-18)
+
+Where the distortion came from (reading the warp of 0.30 to 0.36): the player could not tell the person from the room, so the movement field moved everything within R1 (10% of the width) of a face or body point fully and stretched the room between R1 and R2 (22%); the Delaunay triangles between the face sides and the shoulders hold the room beside the neck, which bent when the head turned. And a head turned to one side (yaw) can only be squashed by a flat warp of the key's face.
+
+1. **Two layers.** The recorder already had the person mask for the key picture (the cut-out of 0.21); it now sends it right after the KEY as a MASK packet (type 7): a two-colour map coded by the Exact coder, 52 to 70 bytes at 160 x 120. The player fills the room where the person was (`PuppetDraw.fillBackground`: a person pixel takes its square's background colour, squares that are all person take the nearest square's colour; the key's room is a coarse map of keyBlock squares anyway) and draws each pixel from the movement field only if its source is a person pixel; any other pixel is the room at its own place (`warpLayered`). Both layers and the mask move with the camera (0.36). A file without MASK (a key without cut-out, or 0.36's files) plays in one layer as before; players before 0.37 skip the packet.
+2. **Key pictures when the head turns.** `PuppetDraw.stretch`: the skull points' (eye corners, brows, nose, chin, face sides) movement left over after the best shift, turn and scale from the key's face points to the present ones, root mean square, divided by the eye distance. On the clip it follows the two-layer warp's face error with correlation 0.92 (head turning to one side 0.88, plain movement 0.59). The recorder makes a key picture when it exceeds 0.10, at least max(2 s, a quarter of "Full picture every") after the last key (setting **Full picture when the head turns**, On by default; the status line counts these keys). The mask for the key comes from the frame after the one that showed the stretch (the mask model runs only for key frames).
+
+Measured with `tools/layer/run.sh` and `tools/layer/keys.py` on the talking-head clip of `tools/mesh` (8 s, MediaPipe face points, pose model's mask and 8 body points, 160 x 120; the key's room reduced to 8 x 8 squares as the phone's key is). Two layers against one, one key, every third frame, against the real frame's person on the key's room:
+
+| region | 0.36 one layer | 0.37 two layers |
+|-|-|-|
+| face box | 14.1 (worst tenth 32.2) | 13.4 (31.1) |
+| person's outline (5 pixels each side) | 19.9 | 14.3 |
+| room near the person (up to 20 pixels) | 10.1 | 1.1 |
+| whole picture | 8.9 | 4.9 |
+
+(The perfect picture used here has the key's filled room behind the person, which no player can do better than; the room figure measures dragging, not the fill.)
+
+Key rules, 6 pictures a second from frame 30 (after the clip's fade-in), face box error against the real frames:
+
+| rule | key pictures in 6.8 s | face box | worst tenth |
+|-|-|-|-|
+| one key | 1 | 15.8 | 23.2 |
+| every 3 s | 3 | 13.4 | 21.9 |
+| stretch > 0.10, 2 s apart | 3 | 11.1 | 18.5 |
+| every 2 s | 4 | 12.2 | 21.4 |
+| stretch > 0.08, 1 s apart | 4 | 9.2 | 13.2 |
+
+Cost: a key picture with its face picture and mask is roughly 1 kB at 160 x 120 (0.3 to 1.4 kB key, about 330 B face, 50 to 70 B mask), so each extra key adds about 8 kbit; in this clip, where the head turns several times, the default rule adds two in 6.8 s. The setting can be turned off. Not done: smoothing the points in the player (step 3 of the analysis) and the lip gain against the faint trace (step 4).
+
+On the phone: record Puppet, move the head sideways and turn it; on playback the room beside the head and between head and shoulders should stay still and the room should show where the head was. Turn the head to one side and hold it: a new key picture should come within about 2.5 s (status line: "key pictures for a turned head"). Check the file size against Full picture when the head turns Off.
 
 ## 0.36: Puppet background with turns and zooms, faint lines (2026-12-18)
 

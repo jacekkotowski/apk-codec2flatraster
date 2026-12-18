@@ -546,6 +546,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
                 PuppetDraw.lines = Math.max(0, Math.min(3, o.optInt("plines", 3)));
                 PuppetDraw.lipGain = Math.max(10, Math.min(40, o.optInt("plips", 16))) / 10f;
                 FaceAlbum.record = o.optBoolean("palbum", false);
+                PuppetEncoder.turnKeys = o.optBoolean("pturn", true);
                 wantCodec = Math.max(-1, Math.min(FrvWriter.PUPPET, o.optInt("codec", wantCodec)));
                 if (wantCodec == FrvWriter.OLD_PUPPET || wantCodec == FrvWriter.OLD_PUPPET2) wantCodec = FrvWriter.PUPPET;   // a setting stored by 0.19 to 0.28
                 // Sound, as in Codec2 Recorder. Rec level, sensitivity and hold apply at once, also while recording; the rest from the next recording.

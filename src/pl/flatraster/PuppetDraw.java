@@ -232,6 +232,99 @@ final class PuppetDraw {
         }
     }
 
+    // ---- layers (0.37): the person moved by the points, the room only by the camera -----------------------------------------------------
+
+    /** How far the head has turned or bent away from the key picture in a way the flat warp can only squash (0.37): the skull points' movement left
+     *  over after the best shift, turn and scale from the key's face points to the present ones, root mean square, divided by the key's eye distance.
+     *  0 for a face that only moved, turned in the picture or came nearer. On a public talking-head clip it follows the warped face's error closely
+     *  (correlation 0.92, tools/layer/keys.py). Any units, the same for both; -1 if a face is missing. */
+    /** Above this stretch the recorder sends a new key picture (PuppetEncoder.turnKeys; tools/layer/keys.py: 0.10, at least 2 s apart, was best). */
+    static final double STRETCH_KEY = 0.10;
+
+    static double stretch(float[] ref, float[] cur) {
+        if (ref == null || cur == null || ref.length < 44 || cur.length != ref.length) return -1;
+        int n = SKULL.length; double ax = 0, ay = 0, bx = 0, by = 0;
+        for (int i : SKULL) { ax += ref[2 * i]; ay += ref[2 * i + 1]; bx += cur[2 * i]; by += cur[2 * i + 1]; }
+        ax /= n; ay /= n; bx /= n; by /= n;
+        double sr = 0, si = 0, aa = 0;                                       // the best s (complex: scale and turn) with cur - b = s (ref - a)
+        for (int i : SKULL) { double px = ref[2 * i] - ax, py = ref[2 * i + 1] - ay, qx = cur[2 * i] - bx, qy = cur[2 * i + 1] - by; sr += px * qx + py * qy; si += px * qy - py * qx; aa += px * px + py * py; }
+        if (aa < 1e-9) return -1;
+        sr /= aa; si /= aa;
+        double e = 0;
+        for (int i : SKULL) { double px = ref[2 * i] - ax, py = ref[2 * i + 1] - ay, qx = cur[2 * i] - bx, qy = cur[2 * i + 1] - by; double dx = qx - (sr * px - si * py), dy = qy - (si * px + sr * py); e += dx * dx + dy * dy; }
+        double ed = Math.hypot((ref[0] + ref[2]) / 2 - (ref[4] + ref[6]) / 2, (ref[1] + ref[3]) / 2 - (ref[5] + ref[7]) / 2);
+        return ed < 1e-9 ? -1 : Math.sqrt(e / n) / ed;
+    }
+
+    /** Side of the squares of the key picture's coarse background (PuppetEncoder, Exact.encodeMasked). */
+    static int keyBlock(int w) { return Math.max(4, w / 20); }
+
+    /** The key picture's person mask (w*h bytes, 1 = person) coded as a two-colour map (the Exact coder; tens of bytes, the outline is all it costs), or null. */
+    static byte[] encodeMask(byte[] mask, int w, int h) {
+        byte[] lab = new byte[w * h];
+        for (int i = 0; i < lab.length; i++) lab[i] = (byte) (mask[i] != 0 ? 1 : 0);
+        return Exact.encodeMap(lab, new byte[]{0, 0, 0, (byte) 255, (byte) 255, (byte) 255}, 2, w, h);
+    }
+
+    /** The mask back from encodeMask's bytes, or null if they don't decode. */
+    static byte[] decodeMask(byte[] data, int w, int h) {
+        int[] px = new int[w * h];
+        try (Exact ex = new Exact(w, h)) { if (!ex.decode(FrvWriter.KEY, data, px)) return null; }
+        byte[] m = new byte[w * h];
+        for (int i = 0; i < m.length; i++) m[i] = (byte) ((px[i] & 255) > 127 ? 1 : 0);
+        return m;
+    }
+
+    /** The key picture's room without the person: the key's background is a coarse colour map of block x block squares (Exact.encodeMasked), so a
+     *  person pixel takes its square's background colour, and a square that is all person takes the colour of the nearest square that has some
+     *  background (spread square by square). What the person uncovers when they move is then filled with the colours of the room around them. */
+    static int[] fillBackground(int[] key, byte[] mask, int w, int h, int block) {
+        int bw = (w + block - 1) / block, bh = (h + block - 1) / block;
+        int[] col = new int[bw * bh]; boolean[] has = new boolean[bw * bh];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (mask[y * w + x] == 0) { int b = (y / block) * bw + x / block; if (!has[b]) { has[b] = true; col[b] = key[y * w + x]; } }
+        boolean any = false; for (boolean v : has) any |= v;
+        if (!any) return key;
+        for (boolean grew = true; grew; ) {                                   // spread to squares without background, one ring at a time
+            grew = false; boolean[] nh = has.clone();
+            for (int by = 0; by < bh; by++) for (int bx = 0; bx < bw; bx++) {
+                int b = by * bw + bx; if (has[b]) continue;
+                int[][] nb = {{bx - 1, by}, {bx + 1, by}, {bx, by - 1}, {bx, by + 1}};
+                for (int[] q : nb) if (q[0] >= 0 && q[1] >= 0 && q[0] < bw && q[1] < bh && has[q[1] * bw + q[0]]) { col[b] = col[q[1] * bw + q[0]]; nh[b] = true; grew = true; break; }
+            }
+            has = nh;
+        }
+        int[] o = key.clone();
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (mask[y * w + x] != 0) o[y * w + x] = col[(y / block) * bw + x / block];
+        return o;
+    }
+
+    /** As warp, in two layers: a pixel whose source (by the same movement field) is a person pixel of `mask` takes the person's colour from `base`,
+     *  any other pixel the room `room` at its own place. So the room is never dragged or bent with the person (the 0.36 warp moved everything near the
+     *  points, the room between head and shoulders too) and what the person uncovers shows the room. base, mask and room: already moved by the camera. */
+    static int[] warpLayered(int[] base, byte[] mask, int[] room, int w, int h, float[] refFace, float[] refBody, float[] curFace, float[] curBody) {
+        float[][] f = field(w, h, refFace, refBody, curFace, curBody);
+        int[] o = new int[w * h];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            int i = y * w + x, s = i;
+            if (f != null) s = Math.max(0, Math.min(h - 1, Math.round(y + f[1][i]))) * w + Math.max(0, Math.min(w - 1, Math.round(x + f[0][i])));
+            o[i] = mask[s] != 0 ? base[s] : room[i];
+        }
+        return o;
+    }
+
+    /** A mask moved by the camera like move() (nearest pixel). */
+    static byte[] moveMask(byte[] mask, int w, int h, float[] m) {
+        if (isStill(m)) return mask;
+        double cx = (w - 1) / 2.0, cy = (h - 1) / 2.0, co = Math.cos(m[2]) / m[3], si = Math.sin(m[2]) / m[3];
+        byte[] o = new byte[w * h];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            double ux = x - cx - m[0], uy = y - cy - m[1];
+            int px = (int) Math.round(cx + co * ux + si * uy), py = (int) Math.round(cy - si * ux + co * uy);
+            o[y * w + x] = mask[Math.max(0, Math.min(h - 1, py)) * w + Math.max(0, Math.min(w - 1, px))];
+        }
+        return o;
+    }
+
     // ---- background movement, lip gain --------------------------------------------------------------------------------------------------------
 
     /** The picture moved by the camera's movement m = {dx, dy, turn, zoom} (ShiftEstimator's model in picture pixels: content at p appears at
