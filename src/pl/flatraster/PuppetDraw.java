@@ -381,13 +381,20 @@ final class PuppetDraw {
     /** Tremble taken out of recorded points (0.38). The player has the whole file, so it can look at the pictures before and after: where a point
      *  steps out and back (its offset from the middle of its neighbours is small), that zig-zag is the detector's tremble and is removed; where it
      *  moves on (a large offset: a real movement, a mouth opening), it is kept. Full removal below CALM_A of the width, none above CALM_B, a straight
-     *  fall between. Returns b itself if a neighbour is missing. a, b, c: one object's points at three recorded pictures in a row. */
+     *  fall between. Returns b itself if a neighbour is missing. a, b, c: one object's points at three recorded pictures in a row. only: the point
+     *  numbers to calm, or null for all.
+     *  0.38.1: only the points that move with the skull are calmed (CALM_FACE), never the lips, lids or chin: when speaking, the mouth opens and shuts
+     *  from one picture to the next by 1 to 2 pixels at 160 x 120, the same zig-zag as tremble, and 0.38 took it out (the owner: the lips did not
+     *  move at some pictures-per-second settings; at 2 a second the pictures are too far apart to be calmed). */
     static final float CALM_A = 0.004f, CALM_B = 0.012f;
-    static float[] calm(float[] a, float[] b, float[] c, int w) {
+    static final int[] CALM_FACE = {0, 1, 2, 3, 8, 9, 10, 11, 18, 20, 21};      // eye corners, brows, nose tip, face sides
+    static float[] calm(float[] a, float[] b, float[] c, int w, int[] only) {
         if (a == null || b == null || c == null || a.length != b.length || c.length != b.length) return b;
         float lo = CALM_A * w, hi = CALM_B * w, k = 0;
         float[] o = b.clone();
-        for (int i = 0; i < b.length; i += 2) {
+        int n = only != null ? only.length : b.length / 2;
+        for (int j = 0; j < n; j++) {
+            int i = 2 * (only != null ? only[j] : j);
             float dx = b[i] - (a[i] + c[i]) / 2, dy = b[i + 1] - (a[i + 1] + c[i + 1]) / 2, d = (float) Math.hypot(dx, dy);
             k = d <= lo ? 1 : d >= hi ? 0 : (hi - d) / (hi - lo);
             o[i] -= k * dx; o[i + 1] -= k * dy;

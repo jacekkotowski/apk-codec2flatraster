@@ -146,9 +146,30 @@ public class PuppetTest {
             float[] cross = PuppetDraw.lipsStrongerSafe(ref, cr, 1.3f);
             check(PuppetDraw.folds(ref, cross) <= PuppetDraw.folds(ref, cr), "lip gain: an inner lip pushed past the outer one is not pushed further (" + PuppetDraw.folds(ref, PuppetDraw.lipsStronger(ref, cr, 1.3f)) + " folds unguarded, " + PuppetDraw.folds(ref, cross) + " guarded)");
             float[] pa = ref.clone(), pb = ref.clone(), pc = ref.clone(); pb[0] += 0.3f; pb[3] -= 0.3f; pb[10] += 3f; pc[10] += 6f;   // point 0: a tremble; point 5: a movement on
-            float[] cm = PuppetDraw.calm(pa, pb, pc, w);
+            float[] cm = PuppetDraw.calm(pa, pb, pc, w, null);
             check(Math.abs(cm[0] - ref[0]) < 1e-4 && Math.abs(cm[3] - ref[3]) < 1e-4 && Math.abs(cm[10] - pb[10]) < 1e-4, "calm points: a 0.3 pixel zig-zag is taken out, a steady movement stays");
-            check(PuppetDraw.calm(null, pb, pc, w) == pb, "calm points: without a neighbour the points stay as recorded");
+            check(PuppetDraw.calm(null, pb, pc, w, null) == pb, "calm points: without a neighbour the points stay as recorded");
+            // 0.38.1: speech opens and shuts the mouth from picture to picture by a pixel or two, a blink shuts the lids for one picture: both stay
+            {
+                int keepLines = PuppetDraw.lines; PuppetDraw.lines = 0;
+                ByteArrayOutputStream sb = new ByteArrayOutputStream(); FrvWriter swr = new FrvWriter(sb, FrvWriter.PUPPET, w, h, FrvReader.BITSTREAM, 9);
+                Exact sex = new Exact(w, h); Exact.Coded sk = sex.encode(flat, true); sex.close(); swr.write(FrvWriter.KEY, 0, sk.data, 0, sk.data.length);
+                Points sp = new Points(PuppetDraw.SIZES); float[] base = realFace(80, 66); boolean[] opened = new boolean[12];
+                for (int k = 0; k < 12; k++) {
+                    float[] f = base.clone(); opened[k] = k % 2 == 1;
+                    if (opened[k]) for (int i : new int[]{15, 17, 24, 25, 28, 29}) f[2 * i + 1] += 1.5f;      // the lower lip down 1.5 pixels
+                    if (k == 7) { f[2 * 4 + 1] += 1.5f; f[2 * 6 + 1] += 1.5f; }                                 // a blink: the upper lids down
+                    int[] un = new int[64]; for (int i = 0; i < 60; i++) un[i] = (int) Math.rint(f[i] * PuppetDraw.UNITS / w);
+                    un[60] = un[61] = un[62] = un[63] = PuppetDraw.CAM_ZERO;
+                    byte[] pb2 = sp.encode(new int[]{1, 0, 1}, un); swr.write(FrvWriter.POINTS, k * 167L, pb2, 0, pb2.length);
+                }
+                sp.close(); swr.close();
+                PuppetPlayback calmP = new PuppetPlayback(new FrvReader(sb.toByteArray()));
+                PuppetPlayback.calmPoints = false; PuppetPlayback rawP = new PuppetPlayback(new FrvReader(sb.toByteArray())); PuppetPlayback.calmPoints = true;
+                boolean same = true; for (int k = 1; k < 11; k++) same &= java.util.Arrays.equals(calmP.frameAt(k * 167L), rawP.frameAt(k * 167L));
+                PuppetDraw.lines = keepLines; calmP.close(); rawP.close();
+                check(same, "calm points: a mouth opening and shutting at 6 pictures a second and a blink play exactly as recorded");
+            }
             check(PuppetDraw.lipGain == 1.3f && PuppetPlayback.calmPoints, "defaults: lip gain 1.3, calm points on");
         }
         // the person cut-out: the background becomes a coarse colour map, the person keeps the filter's colours

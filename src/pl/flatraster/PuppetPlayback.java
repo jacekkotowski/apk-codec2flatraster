@@ -79,7 +79,7 @@ final class PuppetPlayback implements java.io.Closeable {
             if (i == 0 || i + 1 >= n) continue;
             Pic a = s.pics.get(i - 1), c = s.pics.get(i + 1);
             if (p.t - a.t > CALM_GAP_MS || c.t - p.t > CALM_GAP_MS) continue;
-            f[i] = PuppetDraw.calm(a.face, p.face, c.face, w); b[i] = PuppetDraw.calm(a.body, p.body, c.body, w);
+            f[i] = PuppetDraw.calm(a.face, p.face, c.face, w, PuppetDraw.CALM_FACE); b[i] = PuppetDraw.calm(a.body, p.body, c.body, w, null);
         }
         for (int i = 0; i < n; i++) { s.pics.get(i).face = f[i]; s.pics.get(i).body = b[i]; }
     }

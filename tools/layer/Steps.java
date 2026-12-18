@@ -18,9 +18,9 @@ public class Steps {
             new File("s_" + v).mkdirs(); double zig = 0; int zc = 0, folds = 0;
             float gain = v.startsWith("g") || v.contains("_g") ? Float.parseFloat(v.substring(v.indexOf('g') + 1)) : 1f; boolean calm = v.startsWith("calm");
             float[][] faces = new float[P.size()][];
-            for (int k = 0; k < P.size(); k++) faces[k] = calm && k > 0 && k + 1 < P.size() ? PuppetDraw.calm(P.get(k - 1)[0], P.get(k)[0], P.get(k + 1)[0], w) : P.get(k)[0];
+            for (int k = 0; k < P.size(); k++) faces[k] = calm && k > 0 && k + 1 < P.size() ? PuppetDraw.calm(P.get(k - 1)[0], P.get(k)[0], P.get(k + 1)[0], w, PuppetDraw.CALM_FACE) : P.get(k)[0];
             for (int k = 0; k < P.size(); k++) {
-                float[] body = calm && k > 0 && k + 1 < P.size() ? PuppetDraw.calm(P.get(k - 1)[1], P.get(k)[1], P.get(k + 1)[1], w) : P.get(k)[1];
+                float[] body = calm && k > 0 && k + 1 < P.size() ? PuppetDraw.calm(P.get(k - 1)[1], P.get(k)[1], P.get(k + 1)[1], w, null) : P.get(k)[1];
                 float[] f = v.contains("safe") ? PuppetDraw.lipsStrongerSafe(ref[0], faces[k], Float.parseFloat(v.substring(v.indexOf("safe") + 4))) : PuppetDraw.lipsStronger(ref[0], faces[k], gain);
                 if (k > 0 && k + 1 < P.size()) for (int i = 0; i < 60; i++) { zig += Math.abs(faces[k][i] - (faces[k - 1][i] + faces[k + 1][i]) / 2); zc++; }
                 folds += PuppetDraw.folds(ref[0], f);
