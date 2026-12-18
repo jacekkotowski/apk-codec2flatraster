@@ -22,14 +22,14 @@ html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font:16px/1.
 .meter{height:6px;background:var(--bg);border-radius:2px;overflow:hidden}.meter i{display:block;height:100%;width:0;background:var(--play)}
 button{font:inherit;font-weight:600;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:4px;min-height:44px;padding:0 12px}
 button:active{background:var(--line)}button:focus-visible,select:focus-visible{outline:2px solid var(--amber);outline-offset:1px}
-#set{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px}
 label{display:flex;flex-direction:column;gap:2px;color:var(--dim);font-size:12px;min-width:0}
 select{min-width:0;min-height:40px;font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:0 6px}
 select:disabled{opacity:.5}
 #tp{display:flex;flex-direction:column;gap:8px}#tp[hidden]{display:none}#tpb{display:flex;gap:8px;flex-wrap:wrap}#tpb button{flex:1 1 auto;min-height:40px;font-size:14px}#trep{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:12px var(--mono);color:var(--dim);max-height:40vh;overflow-y:auto}#thelp{font-size:13px;color:var(--dim)}
 #more{display:flex;gap:8px;align-items:center;flex-wrap:wrap}#more button{min-height:40px;font-size:14px}
 #msg{color:var(--amber);font-size:14px;min-height:0}
-#shelf{flex:1;overflow-y:auto;padding:6px 14px 20px}
+#enc:empty,#msg:empty{display:none}
+#shelf{flex:1;overflow-y:auto;padding:0 14px 20px}
 .item{padding:10px 0;border-bottom:1px solid var(--line)}
 .item b{display:block;font:600 15px var(--mono);overflow-wrap:anywhere}
 .item span{color:var(--dim);font:12px var(--mono)}
@@ -40,9 +40,40 @@ select:disabled{opacity:.5}
 button.danger{background:var(--rec);border-color:var(--rec);color:#fff}
 .bar{height:4px;background:var(--bg);margin-top:6px;border-radius:2px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--play)}
 #empty{color:var(--dim);padding:18px 0;font-size:14px}
-.wide{grid-column:1/-1}h2{grid-column:1/-1;margin:8px 0 0;font-size:13px;color:var(--fg);border-top:1px solid var(--line);padding-top:8px}
-#noise{display:flex;gap:8px;align-items:center;flex-wrap:wrap}#noise button{min-height:40px;font-size:14px}#nst{color:var(--dim);font:12px var(--mono)}
+.wide{grid-column:1/-1}
+#noise{display:flex;gap:8px;align-items:center;flex-wrap:wrap}#noise[hidden]{display:none}#noise button{min-height:40px;font-size:14px}#nst{color:var(--dim);font:12px var(--mono)}
 .vm{position:relative;height:8px;background:var(--bg);border-radius:2px;overflow:hidden}.vm i{display:block;height:100%;width:0;background:var(--amber)}.vm b{position:absolute;top:0;bottom:0;width:2px;background:var(--fg);left:0}
+
+/* 0.39: settings in foldable groups; one line under each title says what is set */
+#set{display:flex;flex-direction:column;gap:6px}
+.grp{background:var(--bg);border:1px solid var(--line);border-radius:6px}
+.grp>summary{list-style:none;display:flex;align-items:center;gap:10px;min-height:48px;padding:4px 12px;cursor:pointer}
+.grp>summary::-webkit-details-marker{display:none}
+.grp>summary::before{content:"";flex:none;width:8px;height:8px;border-right:2px solid var(--dim);border-bottom:2px solid var(--dim);transform:rotate(-45deg);transition:transform .15s;margin-right:2px}
+.grp[open]>summary::before{transform:rotate(45deg)}
+.grp>summary:focus-visible{outline:2px solid var(--amber);outline-offset:-2px;border-radius:6px}
+.gt{flex:none;font-weight:700;font-size:15px}
+.gs{flex:1;min-width:0;color:var(--dim);font:12px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+.grp[open] .gs{visibility:hidden}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;padding:2px 12px 12px}
+.grid select{background:var(--panel)}
+.grid [hidden]{display:none}
+.hint{margin:0;color:var(--dim);font-size:12px}
+/* the shelf: a title row, and in select mode a bar of bulk actions */
+#stop{position:sticky;top:0;background:var(--bg);z-index:1;border-bottom:1px solid var(--line)}
+#shead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0}
+#stitle{color:var(--dim);font-size:13px}
+#shead button,#sbar button,#sconf button{min-height:40px;font-size:14px}
+#sbar,#sconf{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:0 0 8px}
+#sbar[hidden],#sconf[hidden]{display:none}
+#sq{flex:1 1 100%;color:var(--amber);font-size:14px}
+button.danger:disabled{background:var(--bg);border-color:var(--line);color:var(--dim)}
+.item.pick{display:flex;align-items:center;gap:12px;cursor:pointer}
+.item.pick .txt{flex:1;min-width:0}
+.tick{flex:none;width:26px;height:26px;border:2px solid var(--dim);border-radius:5px;display:flex;align-items:center;justify-content:center}
+.item.on .tick{background:var(--play);border-color:var(--play)}
+.item.on .tick::after{content:"";width:7px;height:13px;border:solid #12202a;border-width:0 3px 3px 0;transform:rotate(45deg) translate(-1px,-1px)}
+.item.off{opacity:.5}
 </style></head><body>
 <div id="app">
  <div id="deck">
@@ -60,50 +91,81 @@ button.danger{background:var(--rec);border-color:var(--rec);color:#fff}
    <div id="thelp">Run self-test takes about a minute. Hold the phone still and leave it alone; the screen stays on. It times the voice coder and the picture filter on this phone and asks each video encoder what it really makes from a made-up scene. Save test clip records 30 s of the microphone with no processing: say a few sentences, then keep quiet for 5 s. Both save a file in Download/FlatRaster. The report is also kept inside the app: Copy report, switch to your chat, paste.</div>
   </div>
   <div id="set">
-   <label>Pictures per second<select id="fps"><option value="0.5">0.5</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="8">8</option><option value="10">10</option></select></label>
-   <label>Picture size<select id="size"><option value="0">160 x 120</option><option value="1">240 x 176</option><option value="2">320 x 240</option><option value="3">480 x 360</option></select></label>
-   <label>Colours<select id="colors"><option>4</option><option>6</option><option>8</option><option>12</option><option>16</option><option>24</option><option>32</option></select></label>
-   <label>Smoothing<select id="smooth"><option value="0">Off</option><option value="1">Light</option><option value="2">Medium</option><option value="3">Strong</option><option value="5">Very strong</option></select></label>
-   <label>New colours<select id="pal"><option value="0">Only when needed</option><option value="-1">Every picture</option><option value="5">Every 5 s</option><option value="10">Every 10 s</option><option value="30">Every 30 s</option><option value="60">Every minute</option></select></label>
-   <label>Clean-up<select id="clean"><option value="1">Light</option><option value="2">Medium</option><option value="3">Strong</option></select></label>
-   <label>Show as the previous colour<select id="thr"><option value="4">Nearly identical colours</option><option value="8">Close colours</option><option value="16">Fairly close colours</option><option value="28">Loosely close colours</option></select></label>
-   <label>Borders<select id="round"><option value="0">As they fall</option><option value="1">Rounded</option><option value="2">Very rounded</option></select></label>
-   <label>Camera frames<select id="join"><option value="1">Join all (less noise, sharpest)</option><option value="0">Use one</option></select></label>
-   <label>Picture on screen<select id="view"><option value="1">Smooth</option><option value="0">Blocks</option></select></label>
-   <label>Exposure and colour<select id="lock"><option value="0">Follow the light</option><option value="1">Lock while recording</option></select></label>
-   <label>Faces<select id="focus"><option value="0">No special treatment</option><option value="1">Rest in half the colours</option><option value="2">Rest in a quarter of the colours</option></select></label>
-   <label>Hold face still<select id="fhold"><option value="0">Off</option><option value="1">Follow the face, rest one flat colour</option></select></label>
-   <label>Face box<select id="fbox"><option value="150">Face only</option><option value="400">Head</option><option value="750">Head and shoulders</option></select></label>
-   <label>Repeating movement<select id="ignore"><option value="0">Record</option><option value="1">Ignore a little</option><option value="2">Ignore</option><option value="3">Ignore a lot</option></select></label>
-   <label>Still pictures<select id="still"><option value="0">Record</option><option value="1">Skip if nothing moves</option><option value="2">Skip small changes</option><option value="3">Skip most changes</option></select></label>
-   <label>Video bitrate<select id="kbps"><option value="2">2 kbps</option><option value="3">3 kbps</option><option value="5">5 kbps</option><option value="8">8 kbps</option><option value="12">12 kbps</option><option value="20">20 kbps</option><option value="35">35 kbps</option><option value="50">50 kbps</option><option value="100">100 kbps</option></select></label>
-   <label>Video format<select id="codec"><option value="-1">Best available</option><option value="2">AV1</option><option value="1">HEVC</option><option value="0">H.264</option><option value="3">Exact (lossless, smallest; plays only in FlatRaster)</option><option value="6">Puppet (face and body points from neural models; a key picture every few seconds; plays only in FlatRaster)</option></select></label>
-   <label>Puppet lines when playing<select id="plines"><option value="3">Faint trace of mouth and eyes</option><option value="1">Mouth and eyes</option><option value="2">All (face outline, nose, arms)</option><option value="0">None, only the moved picture</option></select></label>
-   <label>Lip movement when playing<select id="plips"><option value="10">As recorded</option><option value="13">A little stronger</option><option value="16">Stronger</option><option value="24">Strongest</option></select></label>
-   <label>Full picture when the head turns<select id="pturn"><option value="1">On (sharper face after a turn, more bytes)</option><option value="0">Off (only every "Full picture every")</option></select></label>
-   <label>Face album when recording<select id="palbum"><option value="0">Off</option><option value="1">On (test: sends a face picture for each new expression)</option></select></label>
-   <label>Full picture every<select id="key"><option value="2">2 s</option><option value="5">5 s</option><option value="10">10 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option></select></label>
-   <label>Silence<select id="skip"><option value="0">Record</option><option value="1">Skip</option></select></label>
-   <label>Voice<select id="voice"></select></label>
-   <label>Camera<select id="front"><option value="0">Back</option><option value="1">Front</option></select></label>
-   <h2>Sound, as in Codec2 Recorder</h2>
-   <label class="wide">Microphone<select id="mic"><option value="0">Automatic</option></select></label>
-   <label>Audio source<select id="src"><option value="6">Voice recognition (recommended)</option><option value="1">Microphone (louder, may overload)</option><option value="5">Camcorder (often rear mic)</option><option value="9">Unprocessed</option></select></label>
-   <label>Rec level<select id="rl"><option value="auto">Auto</option><option value="-12">-12 dB</option><option value="-6">-6 dB</option><option value="0">0 dB</option><option value="6">+6 dB</option><option value="12">+12 dB</option><option value="18">+18 dB</option><option value="24">+24 dB</option><option value="30">+30 dB</option><option value="36">+36 dB</option></select></label>
-   <label>Denoise<select id="dn"><option value="1">On</option><option value="0">Off</option></select></label>
-   <label>Denoise strength<select id="st"><option value="0.3">Gentle (keeps consonants best)</option><option value="0.18">Medium</option><option value="0.1">Strong (quietest pauses)</option></select></label>
-   <div id="noise" class="wide"><button id="samp">Sample noise</button><button id="nclr" hidden>Clear</button><span id="nst"></span></div>
-   <label>Rumble cut<select id="rm"><option value="120">Light (120 Hz)</option><option value="180">Medium (180 Hz)</option><option value="300">Strong (300 Hz)</option></select></label>
-   <label>Compressor<select id="cp"><option value="1">Off</option><option value="2">Light (2:1)</option><option value="3">Medium (3:1)</option><option value="5">Strong (5:1)</option></select></label>
-   <label>Noise gate<select id="ng"><option value="0">Off</option><option value="6">Light (-6 dB in pauses)</option><option value="12">Medium (-12 dB)</option><option value="24">Strong (-24 dB)</option></select></label>
-   <label>Consonant lift<select id="cl"><option value="0">Off</option><option value="4">Light (up to +4 dB)</option><option value="6">Medium (up to +6 dB)</option><option value="10">Strong (up to +10 dB)</option></select></label>
-   <label>Treble boost<select id="tb"><option value="0">Off</option><option value="1">Light (+6 dB)</option><option value="2">Strong (+10 dB)</option></select></label>
-   <label>Voice sensitivity (Silence: Skip)<select id="sens"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select></label>
-   <label>Hold after speech<select id="hold"><option value="0.5">0.5 s</option><option value="1">1 s</option><option value="2">2 s</option><option value="3">3 s</option></select></label>
-   <div class="wide vm" id="vmrow" aria-hidden="true"><i id="vm"></i><b id="vt"></b></div>
+  <details class="grp" id="g_rec"><summary><span class="gt">Recording</span><span class="gs" id="s_rec"></span></summary>
+   <div class="grid">
+    <label class="wide">Video format<select id="codec"><option value="-1">Best available</option><option value="2">AV1</option><option value="1">HEVC</option><option value="0">H.264</option><option value="3">Exact (lossless, smallest; plays only in FlatRaster)</option><option value="6">Puppet (face and body points from neural models; a key picture every few seconds; plays only in FlatRaster)</option></select></label>
+    <label>Pictures per second<select id="fps"><option value="0.5">0.5</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="8">8</option><option value="10">10</option></select></label>
+    <label>Picture size<select id="size"><option value="0">160 x 120</option><option value="1">240 x 176</option><option value="2">320 x 240</option><option value="3">480 x 360</option></select></label>
+    <label>Video bitrate<select id="kbps"><option value="2">2 kbps</option><option value="3">3 kbps</option><option value="5">5 kbps</option><option value="8">8 kbps</option><option value="12">12 kbps</option><option value="20">20 kbps</option><option value="35">35 kbps</option><option value="50">50 kbps</option><option value="100">100 kbps</option></select></label>
+    <label>Full picture every<select id="key"><option value="2">2 s</option><option value="5">5 s</option><option value="10">10 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option></select></label>
+    <label>Voice<select id="voice"></select></label>
+    <label>Camera<select id="front"><option value="0">Back</option><option value="1">Front</option></select></label>
+   </div>
+  </details>
+  <details class="grp" id="g_pic"><summary><span class="gt">Picture</span><span class="gs" id="s_pic"></span></summary>
+   <div class="grid">
+    <label>Colours<select id="colors"><option>4</option><option>6</option><option>8</option><option>12</option><option>16</option><option>24</option><option>32</option></select></label>
+    <label>Smoothing<select id="smooth"><option value="0">Off</option><option value="1">Light</option><option value="2">Medium</option><option value="3">Strong</option><option value="5">Very strong</option></select></label>
+    <label>New colours<select id="pal"><option value="0">Only when needed</option><option value="-1">Every picture</option><option value="5">Every 5 s</option><option value="10">Every 10 s</option><option value="30">Every 30 s</option><option value="60">Every minute</option></select></label>
+    <label>Clean-up<select id="clean"><option value="1">Light</option><option value="2">Medium</option><option value="3">Strong</option></select></label>
+    <label>Show as the previous colour<select id="thr"><option value="4">Nearly identical colours</option><option value="8">Close colours</option><option value="16">Fairly close colours</option><option value="28">Loosely close colours</option></select></label>
+    <label>Borders<select id="round"><option value="0">As they fall</option><option value="1">Rounded</option><option value="2">Very rounded</option></select></label>
+    <label>Camera frames<select id="join"><option value="1">Join all (less noise, sharpest)</option><option value="0">Use one</option></select></label>
+    <label>Picture on screen<select id="view"><option value="1">Smooth</option><option value="0">Blocks</option></select></label>
+    <label>Exposure and colour<select id="lock"><option value="0">Follow the light</option><option value="1">Lock while recording</option></select></label>
+   </div>
+  </details>
+  <details class="grp" id="g_face"><summary><span class="gt">Faces</span><span class="gs" id="s_face"></span></summary>
+   <div class="grid">
+    <label>Faces<select id="focus"><option value="0">No special treatment</option><option value="1">Rest in half the colours</option><option value="2">Rest in a quarter of the colours</option></select></label>
+    <label>Hold face still<select id="fhold"><option value="0">Off</option><option value="1">Follow the face, rest one flat colour</option></select></label>
+    <label>Face box<select id="fbox"><option value="150">Face only</option><option value="400">Head</option><option value="750">Head and shoulders</option></select></label>
+   </div>
+  </details>
+  <details class="grp" id="g_pup"><summary><span class="gt">Puppet</span><span class="gs" id="s_pup"></span></summary>
+   <div class="grid">
+    <label>Puppet lines when playing<select id="plines"><option value="3">Faint trace of mouth and eyes</option><option value="1">Mouth and eyes</option><option value="2">All (face outline, nose, arms)</option><option value="0">None, only the moved picture</option></select></label>
+    <label>Lip movement when playing<select id="plips"><option value="10">As recorded</option><option value="13">A little stronger</option><option value="16">Stronger</option><option value="24">Strongest</option></select></label>
+    <label>Full picture when the head turns<select id="pturn"><option value="1">On (sharper face after a turn, more bytes)</option><option value="0">Off (only every "Full picture every")</option></select></label>
+    <label>Face album when recording<select id="palbum"><option value="0">Off</option><option value="1">On (test: sends a face picture for each new expression)</option></select></label>
+    <p class="hint wide" id="h_pup">Recording settings for Puppet show here when Video format is Puppet.</p>
+   </div>
+  </details>
+  <details class="grp" id="g_save"><summary><span class="gt">Saving bytes</span><span class="gs" id="s_save"></span></summary>
+   <div class="grid">
+    <label>Still pictures<select id="still"><option value="0">Record</option><option value="1">Skip if nothing moves</option><option value="2">Skip small changes</option><option value="3">Skip most changes</option></select></label>
+    <label>Repeating movement<select id="ignore"><option value="0">Record</option><option value="1">Ignore a little</option><option value="2">Ignore</option><option value="3">Ignore a lot</option></select></label>
+    <label>Silence<select id="skip"><option value="0">Record</option><option value="1">Skip</option></select></label>
+    <label>Voice sensitivity (Silence: Skip)<select id="sens"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select></label>
+    <label>Hold after speech<select id="hold"><option value="0.5">0.5 s</option><option value="1">1 s</option><option value="2">2 s</option><option value="3">3 s</option></select></label>
+    <div class="wide vm" id="vmrow" aria-hidden="true"><i id="vm"></i><b id="vt"></b></div>
+   </div>
+  </details>
+  <details class="grp" id="g_snd"><summary><span class="gt">Sound</span><span class="gs" id="s_snd"></span></summary>
+   <div class="grid">
+    <label class="wide">Microphone<select id="mic"><option value="0">Automatic</option></select></label>
+    <label>Audio source<select id="src"><option value="6">Voice recognition (recommended)</option><option value="1">Microphone (louder, may overload)</option><option value="5">Camcorder (often rear mic)</option><option value="9">Unprocessed</option></select></label>
+    <label>Rec level<select id="rl"><option value="auto">Auto</option><option value="-12">-12 dB</option><option value="-6">-6 dB</option><option value="0">0 dB</option><option value="6">+6 dB</option><option value="12">+12 dB</option><option value="18">+18 dB</option><option value="24">+24 dB</option><option value="30">+30 dB</option><option value="36">+36 dB</option></select></label>
+    <label>Denoise<select id="dn"><option value="1">On</option><option value="0">Off</option></select></label>
+    <label>Denoise strength<select id="st"><option value="0.3">Gentle (keeps consonants best)</option><option value="0.18">Medium</option><option value="0.1">Strong (quietest pauses)</option></select></label>
+    <div id="noise" class="wide"><button id="samp">Sample noise</button><button id="nclr" hidden>Clear</button><span id="nst"></span></div>
+    <label>Rumble cut<select id="rm"><option value="120">Light (120 Hz)</option><option value="180">Medium (180 Hz)</option><option value="300">Strong (300 Hz)</option></select></label>
+    <label>Compressor<select id="cp"><option value="1">Off</option><option value="2">Light (2:1)</option><option value="3">Medium (3:1)</option><option value="5">Strong (5:1)</option></select></label>
+    <label>Noise gate<select id="ng"><option value="0">Off</option><option value="6">Light (-6 dB in pauses)</option><option value="12">Medium (-12 dB)</option><option value="24">Strong (-24 dB)</option></select></label>
+    <label>Consonant lift<select id="cl"><option value="0">Off</option><option value="4">Light (up to +4 dB)</option><option value="6">Medium (up to +6 dB)</option><option value="10">Strong (up to +10 dB)</option></select></label>
+    <label>Treble boost<select id="tb"><option value="0">Off</option><option value="1">Light (+6 dB)</option><option value="2">Strong (+10 dB)</option></select></label>
+   </div>
+  </details>
   </div>
  </div>
- <div id="shelf"><div id="list"></div><div id="empty">No recordings yet.</div></div>
+ <div id="shelf">
+  <div id="stop">
+  <div id="shead"><span id="stitle">Recordings</span><span id="sbtn"><button id="selb">Select</button></span></div>
+  <div id="sbar" hidden><button id="sall">Select all</button><button id="sdel" class="danger" disabled>Delete</button><button id="sdone">Done</button></div>
+  <div id="sconf" hidden><span id="sq"></span><button id="syes" class="danger">Yes, delete forever</button><button id="sno">Cancel</button></div>
+  </div>
+  <div id="list"></div><div id="empty">No recordings yet.</div>
+ </div>
 </div>
 <script>
 // Outside the app (a desktop browser) a stand-in bridge keeps the page usable for layout checks.
@@ -114,6 +176,7 @@ var defaults = {plines:'3',plips:'13',palbum:'0',pturn:'1',fps:'2',size:'2',colo
   // Sound: Codec2 Recorder's defaults
   mic:'0',src:'6',rl:'auto',dn:'1',st:'0.18',rm:'180',cp:'3',ng:'12',cl:'6',tb:'1',sens:'5',hold:'1'};
 var rec = false, listKey = '', msgUntil = 0, renaming = null, renameText = null, confirmDel = null;
+var picking = false, sel = {}, askBulk = false, names = [], moreOf = null;   // moreOf: the recording whose extra actions are open   // select mode of the shelf: chosen names, the bulk confirmation, the names listed
 
 // DRED levels and their voice bitrate with packet headers, about, measured on a computer. A Codec 2 mode stored by 0.12 falls back to the default.
 var VBPS = {best:1430, balanced:900, small:610, smallest:390};
@@ -131,8 +194,34 @@ function push(){
   try { localStorage.setItem('set', JSON.stringify(s)) } catch (e) {}
   A.config(JSON.stringify({plines:+s.plines,plips:+s.plips,palbum:s.palbum==='1',pturn:s.pturn==='1',fps:+s.fps,size:+s.size,colors:+s.colors,smooth:+s.smooth,pal:+s.pal,thr:+s.thr,clean:+s.clean,round:+s.round,join:s.join==='1',view:s.view==='1',lock:s.lock==='1',focus:+s.focus,fhold:s.fhold==='1',fbox:+s.fbox,ignore:+s.ignore,still:+s.still,kbps:+s.kbps,key:+s.key,skip:s.skip==='1',codec:+s.codec,voice:s.voice,front:s.front==='1',
     mic:+s.mic,src:+s.src,auto:s.rl==='auto',rl:s.rl==='auto'?12:+s.rl,dn:s.dn==='1',st:+s.st,rm:+s.rm,cp:+s.cp,ng:+s.ng,cl:+s.cl,tb:+s.tb,sens:+s.sens,hold:+s.hold}));
-  $('vt').style.left = (20 - 1.8 * +s.sens) / 24 * 100 + '%'; $('vmrow').hidden = s.skip !== '1'; $('sens').disabled = $('hold').disabled = s.skip !== '1';
+  $('vt').style.left = (20 - 1.8 * +s.sens) / 24 * 100 + '%';
+  shape(s);
 }
+
+// Settings that do nothing with the present choices are hidden, not just greyed: fewer things to read. Each group's title row says what is set.
+function row(id, show){ var l = $(id).closest('label') || $(id); l.hidden = !show }
+function txt(id){ var o = $(id).options[$(id).selectedIndex]; return o ? o.textContent.replace(/ \(.*$/, '') : '' }
+var FMT = {'-1':'Best video', '0':'H.264', '1':'HEVC', '2':'AV1', '3':'Exact', '6':'Puppet'};
+function shape(s){
+  var phone = ['-1','0','1','2'].indexOf(s.codec) >= 0, pup = s.codec === '6';
+  row('kbps', phone); row('pturn', pup); row('palbum', pup); $('h_pup').hidden = pup;
+  row('fbox', s.fhold === '1'); row('st', s.dn === '1'); $('noise').hidden = s.dn !== '1';
+  row('sens', s.skip === '1'); row('hold', s.skip === '1'); $('vmrow').hidden = s.skip !== '1';
+  var SZ = {'0':'160','1':'240','2':'320','3':'480'};
+  $('s_rec').textContent = [FMT[s.codec], s.fps + '/s', SZ[s.size] + ' wide', phone ? s.kbps + ' kbps' : null, 'key ' + txt('key'), txt('voice').replace(/, about.*/, '').replace('DRED ', 'voice '), s.front === '1' ? 'front' : 'back'].filter(Boolean).join(' · ');
+  $('s_pic').textContent = [s.colors + ' colours', 'smoothing ' + txt('smooth').toLowerCase(), 'borders ' + txt('round').toLowerCase()].join(' · ');
+  $('s_face').textContent = s.fhold === '1' ? 'hold face still, ' + txt('fbox').toLowerCase() : s.focus !== '0' ? txt('focus').toLowerCase() : 'off';
+  $('s_pup').textContent = ['lines ' + (s.plines === '3' ? 'faint' : txt('plines').toLowerCase()), 'lips ' + txt('plips').toLowerCase(), pup ? (s.pturn === '1' ? 'key on turns' : 'keys by time') : null].filter(Boolean).join(' · ');
+  var sv = []; if (s.still !== '0') sv.push('still pictures'); if (s.ignore !== '0') sv.push('repeating movement'); if (s.skip === '1') sv.push('silence');
+  $('s_save').textContent = sv.length ? 'skip ' + sv.join(', ') : 'record everything';
+  $('s_snd').textContent = [txt('src'), s.rl === 'auto' ? 'level auto' : 'level ' + txt('rl'), s.dn === '1' ? 'denoise' : 'no denoise'].join(' · ');
+}
+// Which groups are open is kept; at first all are folded (each title row says what is set).
+var openG = {}; try { var og = JSON.parse(localStorage.getItem('groups') || 'null'); if (og) openG = og } catch (e) {}
+Array.prototype.forEach.call(document.querySelectorAll('.grp'), function(g){
+  var k = g.id.slice(2); g.open = !!openG[k];
+  g.addEventListener('toggle', function(){ openG[k] = g.open; try { localStorage.setItem('groups', JSON.stringify(openG)) } catch (e) {} });
+});
 function clock(ms){ var s=Math.floor(ms/1000), m=Math.floor(s/60); return (m<10?'0':'')+m+':'+(s%60<10?'0':'')+s%60 }
 function size(b){ return b<1024 ? b+' B' : b<1048576 ? (b/1024).toFixed(1)+' kB' : (b/1048576).toFixed(2)+' MB' }
 function say(t){ $('msg').textContent = t; msgUntil = Date.now() + 8000 }
@@ -148,6 +237,15 @@ function fold(hide){ $('set').style.display = hide ? 'none' : ''; $('tog').textC
 $('tog').onclick = function(){ fold($('set').style.display !== 'none') };
 var folded = false; try { folded = localStorage.getItem('fold') === '1' } catch (e) {}
 fold(folded);
+
+// Select mode: tick recordings, then delete them together after one question on the page (WebView shows no confirm box).
+function pickMode(on){ picking = on; sel = {}; askBulk = false; renaming = null; confirmDel = null; listKey = '' }
+$('selb').onclick = function(){ pickMode(!picking) };
+$('sdone').onclick = function(){ pickMode(false) };
+$('sall').onclick = function(){ var all = names.length && names.every(function(n){ return sel[n] }); sel = {}; if (!all) names.forEach(function(n){ sel[n] = true }); askBulk = false; listKey = '' };
+$('sdel').onclick = function(){ askBulk = true; listKey = '' };
+$('sno').onclick = function(){ askBulk = false; listKey = '' };
+$('syes').onclick = function(){ Object.keys(sel).forEach(function(n){ if (names.indexOf(n) >= 0) A.remove(n) }); var k = Object.keys(sel).length; pickMode(false); say(k + (k === 1 ? ' recording' : ' recordings') + ' deleted') };
 
 // What the filter did with the camera's frames for the last picture, and a note where border rounding is left out.
 function joined(s){ return s.joined ? ', ' + (s.joined + 1) + ' camera frames joined' + (s.joinBase ? ' (a sharper earlier one shown)' : '') : '' }
@@ -185,10 +283,20 @@ function tick(){
 
 function draw(s){
   var items; try { items = JSON.parse(A.list()) } catch (e) { return }
-  var key = JSON.stringify(items) + '|' + (s.play||'') + '|' + rec + '|' + !!s.exporting + '|' + renaming + '|' + confirmDel;
+  names = items.filter(function(it, i){ return !(rec && i === 0) }).map(function(it){ return it.name });
+  Object.keys(sel).forEach(function(n){ if (names.indexOf(n) < 0) delete sel[n] });          // a file gone or being recorded is not chosen
+  var nsel = Object.keys(sel).length, total = 0; items.forEach(function(it){ total += it.size || 0 });
+  var key = JSON.stringify(items) + '|' + (s.play||'') + '|' + rec + '|' + !!s.exporting + '|' + renaming + '|' + confirmDel + '|' + picking + '|' + Object.keys(sel).sort().join('/') + '|' + askBulk + '|' + moreOf;
   if (key !== listKey) {
     listKey = key;
     var box = $('list'); box.textContent = '';
+    $('stitle').textContent = items.length ? (picking ? nsel + ' of ' + names.length + ' chosen' : items.length + (items.length === 1 ? ' recording, ' : ' recordings, ') + size(total)) : 'Recordings';
+    $('selb').hidden = picking || !names.length; $('sbar').hidden = !picking; $('sconf').hidden = !(picking && askBulk && nsel);
+    $('sdel').disabled = !nsel; $('sdel').textContent = nsel ? 'Delete ' + nsel : 'Delete';
+    $('sall').textContent = names.length && nsel === names.length ? 'Choose none' : 'Choose all';
+    var bytes = 0; Object.keys(sel).forEach(function(n){ items.forEach(function(it){ if (it.name === n) bytes += it.size || 0 }) });
+    $('sq').textContent = 'Delete ' + nsel + (nsel === 1 ? ' recording' : ' recordings') + ' (' + size(bytes) + ') forever?';
+    if (picking && !names.length) picking = false;
     $('empty').style.display = items.length ? 'none' : '';
     items.forEach(function(it, i){
       var d = document.createElement('div'); d.className = 'item' + (s.play === it.name ? ' playing' : '');
@@ -196,16 +304,31 @@ function draw(s){
       var sp = document.createElement('span'); var live = rec && i === 0;
       sp.textContent = live ? 'recording...' : (it.ms >= 0 ? clock(it.ms) + ', ' : 'damaged, ') + size(it.size) + (it.codec ? ', ' + it.codec : '') + (it.ms > 0 ? ', ' + (it.size*8/it.ms).toFixed(2) + ' kbps in all' : '');
       d.appendChild(sp);
+      if (picking) {                                                     // select mode: the whole row is the tap target, no per-file buttons
+        var tx = document.createElement('div'); tx.className = 'txt'; tx.appendChild(b); tx.appendChild(sp);
+        var tk = document.createElement('div'); tk.className = 'tick'; d.appendChild(tk); d.appendChild(tx);
+        d.className = 'item pick' + (live ? ' off' : sel[it.name] ? ' on' : '');
+        d.setAttribute('role', 'checkbox'); d.setAttribute('aria-checked', String(!!sel[it.name])); d.tabIndex = live ? -1 : 0;
+        if (!live) { var flipSel = function(){ if (sel[it.name]) delete sel[it.name]; else sel[it.name] = true; askBulk = false; listKey = '' }; d.onclick = flipSel; d.onkeydown = function(e){ if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flipSel() } } }
+        box.appendChild(d); return;
+      }
       if (!live) {
         var row = document.createElement('div'); row.className = 'row';
         var add = function(label, fn, off){ var x = document.createElement('button'); x.textContent = label; x.onclick = fn; x.disabled = !!off; row.appendChild(x) };
         if (s.play === it.name) add('Stop', function(){ A.stopPlay() }); else add('Play', function(){ A.play(it.name) }, rec);
-        add('Save MP4', function(){ A.mp4(it.name) }, s.exporting);
         add('Share', function(){ A.share(it.name) });
-        // Rename and Delete ask on the page itself: Android's WebView does not show the browser's prompt and confirm boxes.
-        add('Rename', function(){ renaming = renaming === it.name ? null : it.name; renameText = null; confirmDel = null; listKey = '' });
-        add('Delete', function(){ confirmDel = confirmDel === it.name ? null : it.name; renaming = null; listKey = '' });
+        var open = moreOf === it.name || renaming === it.name || confirmDel === it.name;
+        add(open ? 'Less' : 'More', function(){ moreOf = open ? null : it.name; renaming = null; confirmDel = null; listKey = '' });
+        row.lastChild.setAttribute('aria-expanded', String(open));
         d.appendChild(row);
+        if (open) {                                                       // the rarer actions, one tap away
+          row = document.createElement('div'); row.className = 'row';
+          add('Save MP4', function(){ A.mp4(it.name) }, s.exporting);
+          // Rename and Delete ask on the page itself: Android's WebView does not show the browser's prompt and confirm boxes.
+          add('Rename', function(){ renaming = renaming === it.name ? null : it.name; renameText = null; confirmDel = null; listKey = '' });
+          add('Delete', function(){ confirmDel = confirmDel === it.name ? null : it.name; renaming = null; listKey = '' });
+          d.appendChild(row);
+        }
         if (renaming === it.name) {
           var r2 = document.createElement('div'); r2.className = 'row';
           var inp = document.createElement('input'); inp.type = 'text'; inp.value = renameText != null ? renameText : it.name.replace(/\.frv$/, ''); inp.setAttribute('aria-label', 'New name');

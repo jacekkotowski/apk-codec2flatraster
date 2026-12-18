@@ -17,7 +17,7 @@ const { chromium } = require('playwright');
         voiceModes: () => '["best","balanced","small","smallest"]',
         config: (j) => window.Android.calls.push(j), newPalette(){}, startRec(){}, stopRec(){}, play(){}, stopPlay(){}, mp4(){}, remove(){}, rename(){return true}, share(){} };
     }, stub);
-    await p.goto('file://' + process.argv[2]);
+    await p.goto('file://' + process.argv[2]); await p.evaluate(() => document.querySelectorAll('.grp').forEach(g => { g.open = true }));
     await p.waitForTimeout(700);
     const info = await p.evaluate(() => ({
       overflowX: document.documentElement.scrollWidth > innerWidth,
@@ -41,13 +41,14 @@ const { chromium } = require('playwright');
         voiceModes: () => '["best","balanced","small","smallest"]', config(){}, newPalette(){}, startRec(){}, stopRec(){}, play(){}, stopPlay(){}, mp4(){}, share(){},
         remove: (n) => { window.calls.push('remove:' + n) }, rename: (n, to) => { window.calls.push('rename:' + n + '>' + to); return to !== 'bad' } };
     });
-    await p.goto('file://' + process.argv[2]);
+    await p.goto('file://' + process.argv[2]); await p.evaluate(() => document.querySelectorAll('.grp').forEach(g => { g.open = true }));
     await p.waitForTimeout(500);
-    await p.click('text=Rename'); await p.fill('.item input', 'bad'); await p.click('text=Save name'); await p.waitForTimeout(400);
+    await p.click('.item >> text=More'); await p.waitForTimeout(400);
+    await p.click('.item >> text=Rename'); await p.fill('.item input', 'bad'); await p.click('text=Save name'); await p.waitForTimeout(400);
     const refused = await p.evaluate(() => document.getElementById('msg').textContent);
     await p.fill('.item input', 'holiday'); await p.press('.item input', 'Enter'); await p.waitForTimeout(400);
-    await p.click('text=Delete'); await p.click('text=Cancel'); await p.waitForTimeout(400);
-    await p.click('text=Delete'); await p.click('text=Yes, delete forever'); await p.waitForTimeout(400);
+    await p.click('.item >> text=Delete'); await p.click('.item >> text=Cancel'); await p.waitForTimeout(400);
+    await p.click('.item >> text=Delete'); await p.click('.item >> text=Yes, delete forever'); await p.waitForTimeout(400);
     const calls = await p.evaluate(() => window.calls.join(' '));
     const want = 'rename:a.frv>bad rename:a.frv>holiday remove:a.frv';
     console.log('edit', JSON.stringify({ calls, refused }));
@@ -65,7 +66,7 @@ const { chromium } = require('playwright');
       window.Android = { status: () => '{"camera":true,"avail":"0","w":160,"h":120,"joined":6,"joinBase":2,"roundOff":true}', list: () => '[]', voiceModes: () => '["best","balanced","small","smallest"]',
         config: (j) => window.calls.push(j), newPalette(){}, startRec(){}, stopRec(){}, play(){}, stopPlay(){}, mp4(){}, share(){}, remove(){}, rename(){ return true } };
     });
-    await p.goto('file://' + process.argv[2]);
+    await p.goto('file://' + process.argv[2]); await p.evaluate(() => document.querySelectorAll('.grp').forEach(g => { g.open = true }));
     await p.waitForTimeout(700);
     await p.selectOption('#join', '0'); await p.selectOption('#view', '0'); await p.selectOption('#fhold', '1'); await p.selectOption('#fbox', '150');
     const r = await p.evaluate(() => ({ first: JSON.parse(window.calls.length ? window.calls[0] : '{}'), last: JSON.parse(window.calls[window.calls.length - 1] || '{}'),
@@ -81,7 +82,7 @@ const { chromium } = require('playwright');
     const p = await b.newPage({ viewport: { width: 412, height: 700 } });
     await p.addInitScript(() => { window.calls = []; window.Android = { status: () => '{"camera":true,"avail":"0"}', list: () => '[]', voiceModes: () => '["best","balanced","small","smallest"]',
       config: (j) => window.calls.push(j), newPalette(){}, startRec(){}, stopRec(){}, play(){}, stopPlay(){}, mp4(){}, share(){}, remove(){}, rename(){ return true } }; });
-    await p.goto('file://' + process.argv[2]);
+    await p.goto('file://' + process.argv[2]); await p.evaluate(() => document.querySelectorAll('.grp').forEach(g => { g.open = true }));
     await p.waitForTimeout(500);
     await p.selectOption('#fps', '1');
     const c = await p.evaluate(() => JSON.parse(window.calls[window.calls.length - 1] || '{}'));
@@ -99,7 +100,7 @@ const { chromium } = require('playwright');
         startRec(){}, stopRec(){}, play(){}, stopPlay(){}, mp4(){}, share(){}, remove(){}, rename(){ return true },
         testState: () => JSON.stringify(window.T), testRun(){ window.calls.push('run') }, testClip(){ window.calls.push('clip') }, testStop(){ window.calls.push('stop') }, testShare(){ window.calls.push('share') }, testCopy(){ window.calls.push('copy') } };
     });
-    await p.goto('file://' + process.argv[2]);
+    await p.goto('file://' + process.argv[2]); await p.evaluate(() => document.querySelectorAll('.grp').forEach(g => { g.open = true }));
     await p.waitForTimeout(500);
     const hidden0 = await p.evaluate(() => document.getElementById('tp').hidden);
     await p.click('#tst'); await p.click('#trun'); await p.click('#tclip');
@@ -125,7 +126,7 @@ const { chromium } = require('playwright');
       window.Android = { status: () => '{"camera":true,"avail":"0"}', list: () => '[]', voiceModes: () => '["best","balanced","small","smallest"]',
         config: (c) => window.calls.push(JSON.parse(c).voice), newPalette(){}, startRec(){}, stopRec(){}, play(){}, stopPlay(){}, mp4(){}, share(){}, remove(){}, rename(){ return true } };
     }, stored);
-    await p.goto('file://' + process.argv[2]); await p.waitForTimeout(300);
+    await p.goto('file://' + process.argv[2]); await p.evaluate(() => document.querySelectorAll('.grp').forEach(g => { g.open = true })); await p.waitForTimeout(300);
     const v = await p.evaluate(() => ({ value: document.getElementById('voice').value, text: document.getElementById('voice').selectedOptions[0].textContent, n: document.getElementById('voice').options.length }));
     const want = stored === 'smallest' ? 'smallest' : 'small';
     console.log('voice', stored, JSON.stringify(v));
@@ -143,7 +144,7 @@ const { chromium } = require('playwright');
         config: (c) => window.cfg.push(JSON.parse(c)), sampleNoise: () => window.calls.push('sample'), clearNoise: () => window.calls.push('clear'),
         newPalette(){}, startRec(){}, stopRec(){}, play(){}, stopPlay(){}, mp4(){}, share(){}, remove(){}, rename(){ return true } };
     });
-    await p.goto('file://' + process.argv[2]); await p.waitForTimeout(400);
+    await p.goto('file://' + process.argv[2]); await p.evaluate(() => document.querySelectorAll('.grp').forEach(g => { g.open = true })); await p.waitForTimeout(400);
     const c = await p.evaluate(() => window.cfg[window.cfg.length - 1]);
     const want = {mic:0,src:6,auto:true,rl:12,dn:true,st:0.18,rm:180,cp:3,ng:12,cl:6,tb:1,sens:5,hold:1};
     const bad = Object.keys(want).filter(k => c[k] !== want[k]);
@@ -164,6 +165,58 @@ const { chromium } = require('playwright');
     await p.screenshot({ path: process.argv[3] + '/ui_sound.png', fullPage: true });
     await p.close();
   }
+  // 0.39: settings in foldable groups (folded at first, the title row says what is set, settings that do nothing now are hidden), and several
+  // recordings chosen and deleted at once after one question on the page; the recording being made can't be chosen.
+  {
+    const p = await b.newPage({ viewport: { width: 400, height: 860 } });
+    p.on('pageerror', e => errors.push('groups: ' + e.message));
+    p.on('dialog', d => { errors.push('groups: a browser dialog was opened: ' + d.type()); d.dismiss(); });
+    await p.addInitScript(() => {
+      let files = [1, 2, 3, 4, 5].map(i => ({ name: 'r' + i + '.frv', ms: 20000, size: 1000 * i, codec: 'Puppet' })); window.removed = []; window.cfg = null; window.recNow = false;
+      window.Android = { status: () => JSON.stringify({ camera: true, avail: '0,1,2', w: 320, h: 240, rec: window.recNow, ms: 1000 }), list: () => JSON.stringify(files), voiceModes: () => '["best","balanced","small","smallest"]',
+        config: c => { window.cfg = JSON.parse(c) }, newPalette() {}, startRec() {}, stopRec() {}, play() {}, stopPlay() {}, mp4() {}, rename: () => true, share() {},
+        remove: n => { window.removed.push(n); files = files.filter(f => f.name !== n) } };
+    });
+    await p.goto('file://' + process.argv[2]); await p.waitForTimeout(500);
+    const shown = id => p.$eval('#' + id, e => { const l = e.closest('label') || e; return !!l.offsetParent });
+    const r = {};
+    r.folded = await p.$$eval('.grp', g => g.filter(x => x.open).length);
+    r.sum = await p.textContent('#s_rec');
+    await p.click('#g_rec > summary'); await p.click('#g_pup > summary'); await p.click('#g_face > summary'); await p.click('#g_save > summary'); await p.click('#g_snd > summary');
+    await p.selectOption('#codec', '6'); await p.waitForTimeout(100);
+    r.puppet = [await shown('pturn'), await shown('palbum'), await shown('kbps'), await shown('h_pup')];
+    await p.selectOption('#codec', '2'); await p.waitForTimeout(100);
+    r.av1 = [await shown('pturn'), await shown('palbum'), await shown('kbps'), await shown('h_pup')];
+    r.fbox = [await shown('fbox')]; await p.selectOption('#fhold', '1'); r.fbox.push(await shown('fbox'));
+    r.sens = [await shown('sens')]; await p.selectOption('#skip', '1'); r.sens.push(await shown('sens'));
+    r.st = [await shown('st')]; await p.selectOption('#dn', '0'); r.st.push(await shown('st'), await shown('noise'));
+    r.cfg = await p.evaluate(() => [window.cfg.codec, window.cfg.fhold, window.cfg.skip, window.cfg.dn]);
+    await p.reload(); await p.waitForTimeout(500);
+    r.kept = await p.$$eval('.grp', g => g.filter(x => x.open).map(x => x.id).join(','));
+    r.title = await p.textContent('#stitle');
+    await p.click('#selb'); await p.waitForTimeout(400);
+    await (await p.$$('.item.pick'))[1].click(); await p.waitForTimeout(400); await (await p.$$('.item.pick'))[3].click(); await p.waitForTimeout(400);
+    r.chosen = await p.textContent('#stitle');
+    await p.click('#sdel'); await p.waitForTimeout(400); r.q = await p.textContent('#sq');
+    await p.click('#sno'); await p.waitForTimeout(400); r.cancelled = await p.evaluate(() => window.removed.length);
+    await p.click('#sdel'); await p.waitForTimeout(400); await p.click('#syes'); await p.waitForTimeout(400);
+    r.removed = await p.evaluate(() => window.removed.join(',')); r.after = await p.textContent('#stitle');
+    await p.evaluate(() => { window.recNow = true }); await p.waitForTimeout(500);
+    await p.click('#selb'); await p.waitForTimeout(400); await p.click('#sall'); await p.waitForTimeout(400);
+    r.whileRec = [await p.textContent('#stitle'), await p.$$eval('.item.off', x => x.length)];
+    await p.click('#sdone'); await p.waitForTimeout(400);
+    r.buttons = await p.$$eval('.item', it => it.map(d => Array.from(d.querySelectorAll('button')).map(x => x.textContent).join('/')).join(' | '));
+    console.log('groups', JSON.stringify(r));
+    const want = { folded: 0, puppet: [true, true, false, false], av1: [false, false, true, true], fbox: [false, true], sens: [false, true], st: [true, false, false],
+      cfg: [2, true, true, false], kept: 'g_rec,g_face,g_pup,g_save,g_snd', chosen: '2 of 5 chosen', q: 'Delete 2 recordings (5.9 kB) forever?', cancelled: 0,
+      removed: 'r2.frv,r4.frv', after: '3 recordings, 8.8 kB', whileRec: ['2 of 2 chosen', 1] };
+    for (const k in want) if (JSON.stringify(r[k]) !== JSON.stringify(want[k])) errors.push('groups: ' + k + ' is ' + JSON.stringify(r[k]) + ', expected ' + JSON.stringify(want[k]));
+    if (!/^Best video · 2\/s · 320 wide · 5 kbps/.test(r.sum)) errors.push('groups: Recording summary ' + r.sum);
+    if (!/^recording\.\.\.|Play\/Share\/More/.test(r.buttons.split(' | ')[1])) errors.push('groups: per-recording buttons ' + r.buttons);
+    await p.screenshot({ path: process.argv[3] + '/ui_groups.png' });
+    await p.close();
+  }
   console.log('errors:', JSON.stringify(errors));
   await b.close();
+  process.exitCode = errors.length ? 1 : 0;          // a broken page fails tests/run.sh
 })();

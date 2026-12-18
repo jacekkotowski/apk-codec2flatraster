@@ -19,7 +19,7 @@ echo "== exact coder in the app classes"; bash exact_test.sh
 echo "== landmark point coder (C against Python)"; python3 points_test.py
 echo "== puppet format in the app classes"; bash puppet_test.sh
 echo "== file format"; bash frv_test.sh
-echo "== controls page"; node ui_test.js "$(cd .. && pwd)/assets/index.html" "$T" | tail -1
+echo "== controls page"; node ui_test.js "$(cd .. && pwd)/assets/index.html" "$T" > "$T/ui.txt" || { cat "$T/ui.txt"; exit 1; }; tail -1 "$T/ui.txt"
 echo "== voice: DRED library, resampler, voice track"; bash dred/build.sh > /dev/null
 java -cp dred/out pl.dyktafon.RS 2>&1 | grep -v "^Picked up" | tail -1
 # 20 s of a made-up voice-like sound with pauses: packets, times and plan; the speech measurements are in PLAN-dred.md.
