@@ -7,16 +7,24 @@
 #define TRK_H 76
 #define TRK_R 5   /* search +-5 at half size: +-10 camera pixels between two frames */
 
+/* A movement from the present picture to the previous one (0.35): the present pixel (x, y) was at
+     x' = cx + a (x - cx) - b (y - cy) + tx,   y' = cy + b (x - cx) + a (y - cy) + ty,   (cx, cy) the picture's centre:
+   a shift (tx, ty), a turn by atan2(b, a) and a zoom by hypot(a, b). */
+typedef struct { double a, b, tx, ty; } Sim;
+
 struct Flat {
     int w, h, k, have, bad;
     uint8_t *y, *u, *v;      /* current frame, smoothed in place */
     uint8_t *ty, *tu, *tv;   /* scratch for smoothing */
     uint8_t *ry, *ru, *rv;   /* ry: the previous picture's smoothed brightness, for the motion search (0.34); ru: ry matched to the present
-                                picture's light, then scratch; rv unused since 0.7 */
+                                picture's light, then scratch; rv: the previous picture moved by the whole movement (0.35) */
     int motion, haveRy;      /* motion compensation on; ry holds a picture */
-    int gdx, gdy, mFresh, mBlocks; /* the last picture's shift, blocks decided afresh, blocks (flat_motion) */
-    int cumX, cumY;          /* the shifts added up (flat_motion_total) */
-    short *mv;               /* per block: dx, dy (previous = present + d), and 1 if it matched well; NULL until first used */
+    int mFresh, mBlocks;     /* the last picture's blocks decided afresh, of how many (flat_motion) */
+    Sim mod, mod2;           /* the last picture's whole movement, and the second one (motionField) */
+    int mSecond;             /* blocks that took the second movement */
+    double cum[6];           /* the movement since flat_motion_mark (flat_motion_since) */
+    short *mv;               /* per block: extra dx, dy, 1 if it matched well, 1 if standing still (motionField); NULL until first used */
+    int32_t *src;            /* per pixel, twice: where in the previous picture the first and the second movement put it, -1 outside */
     uint8_t *raw, *out, *tmp;/* labels: before cleanup, after cleanup, scratch */
     uint8_t *disp, *sent;    /* labels after the repeating-movement filter; labels of the last picture that was sent */
     uint8_t *praw, *run, *act; /* repeating-movement filter: previous label, frames it has lasted, recent restlessness */
@@ -55,7 +63,7 @@ Flat *flat_create(int w, int h, int colors) {
     if (w < 2 || h < 2 || (w & 1) || (h & 1)) return NULL;
     Flat *f = calloc(1, sizeof(Flat));
     if (!f) return NULL;
-    f->hx = f->hy = -1; f->zoom = 100; f->motion = 1;
+    f->hx = f->hy = -1; f->zoom = 100; f->motion = 1; f->mod.a = 1; flat_motion_mark(f);
     f->w = w; f->h = h; f->k = colors < 2 ? 2 : colors > FLAT_MAX_COLORS ? FLAT_MAX_COLORS : colors;
     size_t n = (size_t)w * h;
     uint8_t *block = calloc(18, n);
@@ -67,11 +75,14 @@ Flat *flat_create(int w, int h, int colors) {
     return f;
 }
 
-void flat_destroy(Flat *f) { if (f) { free(f->y); free(f->cnt); free(f->ring); free(f->mv); free(f); } }
+void flat_destroy(Flat *f) { if (f) { free(f->y); free(f->cnt); free(f->ring); free(f->mv); free(f->src); free(f); } }
 void flat_reset(Flat *f) { f->have = 0; f->haveRy = 0; }
 void flat_set_motion(Flat *f, int on) { f->motion = on ? 1 : 0; if (!on) f->haveRy = 0; }
-void flat_motion(const Flat *f, int *dx, int *dy, int *fresh, int *blocks) { *dx = f->gdx; *dy = f->gdy; *fresh = f->mFresh; *blocks = f->mBlocks; }
-void flat_motion_total(const Flat *f, int *x, int *y) { *x = f->cumX; *y = f->cumY; }
+void flat_motion(const Flat *f, int *dx, int *dy, int *fresh, int *blocks) { *dx = (int)lround(f->mod.tx); *dy = (int)lround(f->mod.ty); *fresh = f->mFresh; *blocks = f->mBlocks; }
+void flat_motion_turn(const Flat *f, double *degrees, double *zoom) { *degrees = atan2(f->mod.b, f->mod.a) * (180 / 3.14159265358979); *zoom = hypot(f->mod.a, f->mod.b); }
+int flat_motion_second(const Flat *f) { return f->mSecond; }
+void flat_motion_since(const Flat *f, double m[6]) { memcpy(m, f->cum, sizeof f->cum); }
+void flat_motion_mark(Flat *f) { static const double id[6] = {1, 0, 0, 0, 1, 0}; memcpy(f->cum, id, sizeof f->cum); }
 void flat_set_track(Flat *f, int threshold, int full) { f->track = threshold < 0 ? 0 : threshold; f->trackFull = full < 0 ? 0 : full > 2 ? 2 : full; }
 void flat_set_round(Flat *f, int passes) { f->round = passes < 0 ? 0 : passes > 2 ? 2 : passes; }
 
@@ -591,20 +602,7 @@ static void mode5(Flat *f, const uint8_t *src, uint8_t *dst) {
 }
 
 
-/* ---- motion compensation (0.34) ------------------------------------------------------------------------------------------------- */
-
-/* Mean absolute difference, in sixteenths of a level, between the present picture's block (x0, y0, bw x bh) and the previous picture at that
-   place moved by (dx, dy); -1 if the moved block leaves the picture. */
-static int blockSad(const Flat *f, int x0, int y0, int bw, int bh, int dx, int dy) {
-    int w = f->w, h = f->h;
-    if (x0 + dx < 0 || y0 + dy < 0 || x0 + dx + bw > w || y0 + dy + bh > h) return -1;
-    int s = 0;
-    for (int yy = 0; yy < bh; yy++) {
-        const uint8_t *a = f->y + (size_t)(y0 + yy) * w + x0, *b = f->ru + (size_t)(y0 + yy + dy) * w + x0 + dx;
-        for (int x = 0; x < bw; x++) s += abs(a[x] - b[x]);
-    }
-    return s * 16 / (bw * bh);                                          /* sixteenths of a level */
-}
+/* ---- motion compensation (0.34; turn and zoom 0.35) ----------------------------------------------------------------------------- */
 
 /* The previous picture's brightness brought to the present one's mean and spread, into ru: phones change the exposure while filming (the
    kirland clip starts at mean 196 and settles at 117 within a second), and the motion search must compare shapes, not light. */
@@ -617,113 +615,311 @@ static void matchLight(Flat *f) {
     for (size_t i = 0; i < n; i++) f->ru[i] = lut[f->ry[i]];
 }
 
-/* The whole picture's shift: full search on pictures about 40 pixels wide (box means), up to a third of the width each way, by the mean
-   absolute difference over the overlap (at least half the picture); then refined at full size. Zero unless something fits clearly better. */
-static void globalShift(Flat *f, int *gx, int *gy) {
-    int w = f->w, h = f->h, s = w / 40 < 1 ? 1 : w / 40, cw = w / s, chh = h / s;
+static Sim simShift(double tx, double ty) { Sim m = {1, 0, tx, ty}; return m; }
+static Sim simTurn(double deg, double zoom, double tx, double ty) { double r = deg * (3.14159265358979 / 180); Sim m = {zoom * cos(r), zoom * sin(r), tx, ty}; return m; }
+static int simIsShift(Sim m) { return m.a == 1 && m.b == 0 && m.tx == floor(m.tx) && m.ty == floor(m.ty); }
+
+/* Walks the present pixels x0..x1 (every step-th) of row y and gives each one's place in the previous picture under m, plus (rx, ry) whole
+   pixels, in 1/65536 pixel with a half added (so that >> 16 rounds): the start and the step along the row. */
+static void simRow(Sim m, int w, int h, int x0, int y, int step, int rx, int ry, int32_t *fx, int32_t *fy, int32_t *dx, int32_t *dy) {
+    double cx = (w - 1) * 0.5, cy = (h - 1) * 0.5;
+    double px = cx + m.a * (x0 - cx) - m.b * (y - cy) + m.tx + rx, py = cy + m.b * (x0 - cx) + m.a * (y - cy) + m.ty + ry;
+    *fx = (int32_t)lround(px * 65536) + 32768; *fy = (int32_t)lround(py * 65536) + 32768;
+    *dx = (int32_t)lround(m.a * step * 65536); *dy = (int32_t)lround(m.b * step * 65536);
+}
+
+/* Mean absolute difference, in sixteenths of a level, between the present picture A and the previous picture P (both w x h) taken at the
+   places m gives, plus (rx, ry): over the rectangle x0..x1, y0..y1, every step-th pixel; pixels whose place falls outside P, or whose mask
+   byte is 0 (mask NULL: all count), don't count.
+   -1 if fewer than minCount pixels count. */
+static int simSad(const uint8_t *A, const uint8_t *P, const uint8_t *mask, int w, int h, Sim m, int rx, int ry, int x0, int y0, int x1, int y1, int step, int minCount) {
+    long s = 0; int cnt = 0;
+    for (int y = y0; y < y1; y += step) {
+        int32_t fx, fy, dx, dy; simRow(m, w, h, x0, y, step, rx, ry, &fx, &fy, &dx, &dy);
+        const uint8_t *row = A + (size_t)y * w;
+        const uint8_t *mr = mask ? mask + (size_t)y * w : NULL;
+        for (int x = x0; x < x1; x += step, fx += dx, fy += dy) {
+            int sx = fx >> 16, sy = fy >> 16;
+            if ((unsigned)sx >= (unsigned)w || (unsigned)sy >= (unsigned)h || (mr && !mr[x])) continue;
+            s += abs(row[x] - P[(size_t)sy * w + sx]); cnt++;
+        }
+    }
+    return cnt == 0 || cnt < minCount ? -1 : (int)(s * 16 / cnt);
+}
+
+/* The whole picture's movement: a shift, a turn and a zoom (0.35; 0.34 had the shift only). Measured on the hand-held phone clip of
+   tools/pan (pictures 1/6 s apart): shifts up to a third of the picture, zooms of 0.82 to 1.13 (the arm moves in and out) and turns up to
+   5 degrees. Found in three steps:
+   1. on pictures about 40 pixels wide (box means): all plain shifts up to a third of the width, then turns of -9 to 9 degrees by 3 and zooms
+      of 0.88 to 1.12 by 0.06 within a pixel of the two best plain shifts (the middle of the picture still fits under a plain shift, so
+      the shift is found that way); a turn or zoom must fit better by 3/8 of a level a step; at least half of the picture must overlap;
+   2. refined at full size (every pixel up to 320 wide, every second or third above), each of the four numbers in turn, the steps halved
+      until a shift step of half a pixel;
+   3. the best plain shift by whole pixels near it is kept unless the turn or zoom fits better by half a level and a sixteenth (whole pixels
+      carry the colours without the stair steps of a turned picture, and on a pan a chance turn of 0.75 degrees fitted a little better
+      than the true shift: tools/pan/synth.py), and standing still unless the movement fits clearly better (by a tenth and a level: a plain wall or flickering leaves fit
+      any movement about as well, and chance must not move them): a plain shift judged over the middle of the picture, as in 0.34 (over
+      the whole picture, chance shifts of a held face got through and cost 35% more bytes in tests/hold_test.py), a turn or zoom over every
+      pixel it keeps in the picture (a turn about the middle hardly moves the middle: a 2 degree turn was refused in tests/ExactTest.java). */
+static const double TURNS[] = {-9, -6, -3, 0, 3, 6, 9}, ZOOMS[] = {0.88, 0.94, 1, 1.06, 1.12};
+#define TURN_PEN 6   /* sixteenths of a level, per step of turn or zoom away from none */
+static Sim globalModel(Flat *f, const uint8_t *mask) {          /* mask: only pixels marked 1 count (NULL: all) */
+    int w = f->w, h = f->h, s = w / 40 < 1 ? 1 : w / 40, cw = w / s, chh = h / s, nMask = w * h;
     uint8_t *a = f->ty, *b = f->tu;                                   /* scratch: the smoothing buffers are free here */
     for (int yy = 0; yy < chh; yy++) for (int x = 0; x < cw; x++) {
         int sa = 0, sb = 0;
         for (int j = 0; j < s; j++) for (int i = 0; i < s; i++) { size_t o = (size_t)(yy * s + j) * w + x * s + i; sa += f->y[o]; sb += f->ru[o]; }
         a[yy * cw + x] = (uint8_t)(sa / (s * s)); b[yy * cw + x] = (uint8_t)(sb / (s * s));
     }
-    int R = cw / 3, best = 1 << 30, bx = 0, by = 0, zero = 1 << 30;
-    for (int dy = -R; dy <= R; dy++) for (int dx = -R; dx <= R; dx++) {
-        int x0 = dx < 0 ? -dx : 0, x1 = dx > 0 ? cw - dx : cw, y0 = dy < 0 ? -dy : 0, y1 = dy > 0 ? chh - dy : chh;
-        if ((x1 - x0) * (y1 - y0) * 2 < cw * chh) continue;
-        int sum = 0;
-        for (int yy = y0; yy < y1; yy++) { const uint8_t *p = a + yy * cw, *q = b + (yy + dy) * cw + dx; for (int x = x0; x < x1; x++) sum += abs(p[x] - q[x]); }
-        int m = sum * 16 / ((x1 - x0) * (y1 - y0));                       /* sixteenths of a level */
-        if (dx == 0 && dy == 0) zero = m;
-        if (m < best) { best = m; bx = dx; by = dy; }
-    }
-    if (best > zero - zero / 10 - 8) { bx = 0; by = 0; }                  /* not clearly better than standing still */
-    bx *= s; by *= s;
-    if (s > 1) {                                                         /* refine at full size, over the middle of the picture */
-        int mx = w / 8, my = h / 8, rb = 1 << 30, rx = bx, ry = by;
-        for (int dy = by - s; dy <= by + s; dy++) for (int dx = bx - s; dx <= bx + s; dx++) {
-            int m = blockSad(f, mx, my, w - 2 * mx, h - 2 * my, dx, dy);
-            if (m >= 0 && m < rb) { rb = m; rx = dx; ry = dy; }
+    int R = cw / 3, best = 1 << 30, zero = 1 << 30, nc = cw * chh, side = 2 * R + 1;
+    double bt = 0, bz = 1, bx = 0, by = 0;
+    short *cx = malloc(sizeof(short) * 2 * (size_t)nc); int *plain = malloc(sizeof(int) * (size_t)side * side);
+    uint8_t *cm = malloc((size_t)nc);                                  /* the mask on the small pictures */
+    if (!cx || !plain || !cm) { free(cx); free(plain); free(cm); return simShift(0, 0); }
+    short *cy = cx + nc;
+    int ncm = 0;
+    for (int yy = 0; yy < chh; yy++) for (int x = 0; x < cw; x++) { cm[yy * cw + x] = !mask || mask[(size_t)(yy * s + s / 2) * w + x * s + s / 2]; ncm += cm[yy * cw + x]; }
+    if (mask) { nMask = 0; for (int i = 0; i < w * h; i++) nMask += mask[i] != 0; }
+    int cand[3][2] = {{0, 0}, {0, 0}, {0, 0}}, nCand = 0;
+    for (int pass = 0; pass < 2; pass++) for (int ti = 0; ti < 7; ti++) for (int zi = 0; zi < 5; zi++) {
+        int pen = TURN_PEN * (abs(ti - 3) + abs(zi - 2));
+        if ((pass == 0) != (pen == 0)) continue;                       /* pass 0: plain shifts, all of them; pass 1: turns and zooms near */
+        Sim m = simTurn(TURNS[ti], ZOOMS[zi], 0, 0);                    /* the two best plain shifts */
+        for (int yy = 0; yy < chh; yy++) {                              /* each pixel's place turned and zoomed; a whole shift then adds */
+            int32_t fx, fy, dx, dy; simRow(m, cw, chh, 0, yy, 1, 0, 0, &fx, &fy, &dx, &dy);
+            for (int x = 0; x < cw; x++, fx += dx, fy += dy) { cx[yy * cw + x] = (short)(fx >> 16); cy[yy * cw + x] = (short)(fy >> 16); }
         }
-        if (rb < (1 << 30)) { bx = rx; by = ry; }
+        for (int c = 0; c < (pass ? nCand : 1); c++)
+        for (int dy = pass ? cand[c][1] - 1 : -R; dy <= (pass ? cand[c][1] + 1 : R); dy++)
+        for (int dx = pass ? cand[c][0] - 1 : -R; dx <= (pass ? cand[c][0] + 1 : R); dx++) {
+            int sum = 0, cnt = 0;
+            for (int i = 0; i < nc; i++) {
+                int sx = cx[i] + dx, sy = cy[i] + dy;
+                if ((unsigned)sx >= (unsigned)cw || (unsigned)sy >= (unsigned)chh || !cm[i]) continue;
+                sum += abs(a[i] - b[sy * cw + sx]); cnt++;
+            }
+            int d = cnt * 2 < ncm || !cnt ? 1 << 29 : sum * 16 / cnt;      /* sixteenths of a level */
+            if (!pass) plain[(dy + R) * side + dx + R] = d;
+            if (d >= (1 << 29)) continue;
+            if (!pen && !dx && !dy) zero = d;
+            if (d + pen < best) { best = d + pen; bt = TURNS[ti]; bz = ZOOMS[zi]; bx = dx; by = dy; }
+        }
+        if (!pass) {                                                    /* the two best plain shifts that are better than their neighbours */
+            int cv[3] = {1 << 29, 1 << 29, 1 << 29};
+            for (int dy = -R; dy <= R; dy++) for (int dx = -R; dx <= R; dx++) {
+                int d = plain[(dy + R) * side + dx + R], low = d < (1 << 29);
+                for (int q = -1; q <= 1 && low; q++) for (int p = -1; p <= 1 && low; p++) {
+                    int yy = dy + q, xx = dx + p;
+                    if ((q || p) && yy >= -R && yy <= R && xx >= -R && xx <= R && plain[(yy + R) * side + xx + R] < d) low = 0;
+                }
+                if (!low) continue;
+                for (int c = 0; c < 3; c++) if (d < cv[c]) {
+                    for (int e = 2; e > c; e--) { cv[e] = cv[e - 1]; cand[e][0] = cand[e - 1][0]; cand[e][1] = cand[e - 1][1]; }
+                    cv[c] = d; cand[c][0] = dx; cand[c][1] = dy; break;
+                }
+            }
+            nCand = 0; while (nCand < 2 && cv[nCand] < (1 << 29)) nCand++;
+        }
     }
-    if (bx || by) {                                                      /* checked again at full size: clearly better than standing still, */
-        int mx = w / 8, my = h / 8;                                      /* by a tenth and by a whole level (a plain wall or flickering */
-        int z = blockSad(f, mx, my, w - 2 * mx, h - 2 * my, 0, 0), m = blockSad(f, mx, my, w - 2 * mx, h - 2 * my, bx, by);   /* leaves fit */
-        if (m < 0 || m > z - z / 10 - 16) { bx = 0; by = 0; }           /* any shift about as well, and chance must not move them) */
+    free(cx); free(plain); free(cm);
+    if (best > zero - zero / 10 - 8) { bt = 0; bz = 1; bx = 0; by = 0; } /* not clearly better than standing still: refined from there (a */
+                                                                         /* shake of a pixel or two is smaller than a small picture's pixel) */
+    /* 2. refine at full size */
+    int st = w / 160 < 1 ? 1 : w / 160, minc = nMask / (st * st) / 3;
+    double p[4] = {bx * s, by * s, bt, bz}, step[4] = {s / 2.0 < 0.5 ? 0.5 : s / 2.0, s / 2.0 < 0.5 ? 0.5 : s / 2.0, 1.5, 0.03};
+    int cur = simSad(f->y, f->ru, mask, w, h, simTurn(p[2], p[3], p[0], p[1]), 0, 0, 0, 0, w, h, st, minc);
+    if (cur < 0) cur = 1 << 30;
+    for (int level = 0; level < 6 && step[0] >= 0.5; level++) {
+        for (int round = 0; round < 4; round++) {
+            int bi = -1, bd = cur; double bv = 0;
+            for (int i = 0; i < 8; i++) {
+                double q[4] = {p[0], p[1], p[2], p[3]}; q[i / 2] += (i & 1 ? -1 : 1) * step[i / 2];
+                int d = simSad(f->y, f->ru, mask, w, h, simTurn(q[2], q[3], q[0], q[1]), 0, 0, 0, 0, w, h, st, minc);
+                if (d >= 0 && d < bd) { bd = d; bi = i / 2; bv = q[i / 2]; }
+            }
+            if (bi < 0) break;
+            p[bi] = bv; cur = bd;
+        }
+        for (int i = 0; i < 4; i++) step[i] /= 2;
     }
-    *gx = bx; *gy = by;
+    Sim m = simTurn(p[2], p[3], p[0], p[1]);
+    /* 3. a plain shift if about as good; standing still unless clearly better, judged over the middle of the picture */
+    Sim sh = simShift(0, 0); int ds = 1 << 30;
+    for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+        Sim c = simShift(round(m.tx) + dx, round(m.ty) + dy);
+        int d = simSad(f->y, f->ru, mask, w, h, c, 0, 0, 0, 0, w, h, st, minc);
+        if (d >= 0 && d < ds) { ds = d; sh = c; }
+    }
+    if (ds < (1 << 30) && ds <= cur + 8 + cur / 16) m = sh;
+    if (simIsShift(m)) {                                                 /* a plain shift: over the middle of the picture, as in 0.34 */
+        int mx = mask ? 0 : w / 8, my = mask ? 0 : h / 8, area = mask ? nMask : (w - 2 * mx) * (h - 2 * my);
+        int z = simSad(f->y, f->ru, mask, w, h, simShift(0, 0), 0, 0, mx, my, w - mx, h - my, 1, 1);
+        int d = simSad(f->y, f->ru, mask, w, h, m, 0, 0, mx, my, w - mx, h - my, 1, area / 3);
+        return d < 0 || d > z - z / 10 - 16 ? simShift(0, 0) : m;
+    }
+    long sm = 0, sz = 0; int cnt = 0;                                    /* a turn or zoom: the movement and standing still over the same */
+    for (int yy = 0; yy < h; yy++) {                                     /* pixels, all that the movement keeps inside the picture (a turn */
+        int32_t fx, fy, dx, dy; simRow(m, w, h, 0, yy, 1, 0, 0, &fx, &fy, &dx, &dy);   /* about the middle hardly moves the middle) */
+        for (int x = 0; x < w; x++, fx += dx, fy += dy) {
+            int sx = fx >> 16, sy = fy >> 16, i = yy * w + x;
+            if ((unsigned)sx >= (unsigned)w || (unsigned)sy >= (unsigned)h || (mask && !mask[i])) continue;
+            sm += abs(f->y[i] - f->ru[sy * w + sx]); sz += abs(f->y[i] - f->ru[i]); cnt++;
+        }
+    }
+    if (cnt * 3 < nMask) return simShift(0, 0);
+    int d = (int)(sm * 16 / cnt), z = (int)(sz * 16 / cnt);
+    if (d > z - z / 10 - 16) return simShift(0, 0);
+    return m;
+}
+
+
+/* The previous picture (light-matched, ru) moved by a movement g, into dst, and for each pixel where in ru it came from (src, -1 outside):
+   blocks then search plain shifts on dst, and the colours are carried through the same places. */
+static void warpPrevious(const Flat *f, Sim g, uint8_t *dst, int32_t *src) {
+    int w = f->w, h = f->h;
+    for (int yy = 0; yy < h; yy++) {
+        int32_t fx, fy, dx, dy; simRow(g, w, h, 0, yy, 1, 0, 0, &fx, &fy, &dx, &dy);
+        for (int x = 0; x < w; x++, fx += dx, fy += dy) {
+            int sx = fx >> 16, sy = fy >> 16, i = yy * w + x;
+            if ((unsigned)sx >= (unsigned)w || (unsigned)sy >= (unsigned)h) { src[i] = -1; dst[i] = 0; }
+            else { src[i] = sy * w + sx; dst[i] = f->ru[src[i]]; }
+        }
+    }
+}
+
+/* Mean absolute difference, in sixteenths of a level, between the present block (x0, y0, bw x bh) and a moved previous picture (P, with its
+   places src) at that place plus (dx, dy); -1 if any of it falls outside the previous picture. */
+static int blockSad(const Flat *f, const uint8_t *P, const int32_t *src, int x0, int y0, int bw, int bh, int dx, int dy) {
+    int w = f->w, h = f->h;
+    if (x0 + dx < 0 || y0 + dy < 0 || x0 + dx + bw > w || y0 + dy + bh > h) return -1;
+    int s = 0;
+    for (int yy = 0; yy < bh; yy++) {
+        size_t o = (size_t)(y0 + yy + dy) * w + x0 + dx;
+        const uint8_t *a = f->y + (size_t)(y0 + yy) * w + x0, *b = P + o; const int32_t *v = src + o;
+        for (int x = 0; x < bw; x++) { if (v[x] < 0) return -1; s += abs(a[x] - b[x]); }
+    }
+    return s * 16 / (bw * bh);
 }
 
 /* Block size and count for the motion field: about 20 blocks across. */
 static int motionBlock(const Flat *f) { int b = f->w / 20; return b < 6 ? 6 : b; }
 
-/* The motion field: for each block the best of the whole picture's shift, standing still, and a search of +-R around that shift. The whole
-   picture's shift is preferred: another vector must fit better by two levels, and by half a level more for each pixel it lies from that
-   shift. In a smooth area every shift fits about as well: the first version, which preferred standing still, left soft borders behind as the
-   camera panned (tools/pan/synth.py); with a weak preference, blocks followed the sway of a held face pixel by pixel and the pictures cost
-   up to 45% more bytes in tests/hold_test.py. A block is matched if what it found differs from it by little more than the camera's noise
-   (judged from the blocks that match best); an unmatched block keeps the colours and history at its own place, as before 0.34. */
-#define PEN0 32  /* sixteenths of a level: what a vector other than the whole picture's shift must win by (tools/pan, tests/hold_test.py) */
-#define PEN1 8   /* and per pixel it lies from that shift */
+/* The motion field. Each block takes the whole picture's movement, standing still, or a place up to +-R pixels from where that movement
+   puts it. The whole picture's movement is preferred: another vector must fit better by two levels, and by half a level more for each pixel
+   it lies from it. In a smooth area every shift fits about as well: the first version, which preferred standing still, left soft borders
+   behind as the camera panned (tools/pan/synth.py); with a weak preference, blocks followed the sway of a held face pixel by pixel and the
+   pictures cost up to 45% more bytes in tests/hold_test.py. A block is matched if what it found differs from it by little more than the
+   camera's noise (judged from the blocks that match best); an unmatched block takes the whole picture's movement (carry).
+   A second movement (0.35): where at least a sixth of the blocks match nothing, a second whole movement is looked for over those blocks
+   alone, and they may take it (plus up to +-R pixels). A person filming themselves and the room behind them move differently when the
+   phone moves (the camera swings around the person), and one movement can follow only one of them (tools/pan, the phone clip).
+   f->mv, 4 shorts a block: the extra shift (x, y) on the moved picture, 1 if matched, which movement (0 the first, 1 standing still,
+   2 the second). */
+#define PEN0 32  /* sixteenths of a level: what a vector other than the whole picture's movement must win by (tools/pan, tests/hold_test.py) */
+#define PEN1 8   /* and per pixel it lies from that movement */
 static void motionField(Flat *f) {
-    int w = f->w, h = f->h, B = motionBlock(f), nx = (w + B - 1) / B, ny = (h + B - 1) / B, R = B / 2 < 6 ? B / 2 : 6;
-    if (!f->mv) f->mv = malloc(sizeof(short) * 3 * (size_t)nx * ny);
-    if (!f->mv) return;
+    int w = f->w, h = f->h, B = motionBlock(f), nx = (w + B - 1) / B, ny = (h + B - 1) / B, R = B / 2 < 6 ? B / 2 : 6, n = nx * ny;
+    if (!f->mv) f->mv = malloc(sizeof(short) * 4 * (size_t)n);
+    if (!f->src) f->src = malloc(sizeof(int32_t) * 2 * (size_t)w * h);
+    int *sad = malloc(sizeof(int) * 2 * (size_t)n);
+    if (!f->mv || !f->src || !sad) { free(f->mv); f->mv = NULL; free(sad); return; }
+    int32_t *src2 = f->src + (size_t)w * h;
     matchLight(f);
-    int gx, gy; globalShift(f, &gx, &gy); f->gdx = gx; f->gdy = gy;
-    int *sad = malloc(sizeof(int) * 2 * (size_t)nx * ny); if (!sad) return;
-    int *gsad = sad + nx * ny;                                          /* each block's difference at the whole picture's shift */
+    f->mod = globalModel(f, NULL); f->mod2 = simShift(0, 0); f->mSecond = 0;
+    int still = simIsShift(f->mod) && f->mod.tx == 0 && f->mod.ty == 0;
+    warpPrevious(f, f->mod, f->rv, f->src);
+    int *gsad = sad + n;                                                /* each block's difference under the whole picture's movement */
     for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++) {
         int x0 = i * B, y0 = j * B, bw = x0 + B > w ? w - x0 : B, bh = y0 + B > h ? h - y0 : B;
-        int best = 1 << 30, bsad = 1 << 30, bx = 0, by = 0, m;               /* best: the difference plus the penalty, in sixteenths */
+        int best = 1 << 30, bsad = 1 << 30, bx = 0, by = 0, bs = 0, m;     /* best: the difference plus the penalty, in sixteenths */
         gsad[j * nx + i] = 1 << 30;
-        if ((m = blockSad(f, x0, y0, bw, bh, gx, gy)) >= 0) { best = m; bsad = m; bx = gx; by = gy; gsad[j * nx + i] = (m + 8) / 16; }
-        if ((gx || gy) && (m = blockSad(f, x0, y0, bw, bh, 0, 0)) >= 0 && m + PEN0 < best) { best = m + PEN0; bsad = m; bx = 0; by = 0; }
-        for (int dy = gy - R; dy <= gy + R; dy++) for (int dx = gx - R; dx <= gx + R; dx++) {
-            if (dx == gx && dy == gy) continue;
-            int pen = PEN0 + PEN1 * (abs(dx - gx) + abs(dy - gy));
-            if ((m = blockSad(f, x0, y0, bw, bh, dx, dy)) >= 0 && m + pen < best) { best = m + pen; bsad = m; bx = dx; by = dy; }
+        if ((m = blockSad(f, f->rv, f->src, x0, y0, bw, bh, 0, 0)) >= 0) { best = m; bsad = m; gsad[j * nx + i] = (m + 8) / 16; }
+        if (!still) {                                                    /* standing still: the previous picture as it was */
+            int s2 = 0;
+            for (int yy = 0; yy < bh; yy++) { const uint8_t *p = f->y + (size_t)(y0 + yy) * w + x0, *q = f->ru + (size_t)(y0 + yy) * w + x0; for (int x = 0; x < bw; x++) s2 += abs(p[x] - q[x]); }
+            m = s2 * 16 / (bw * bh);
+            if (m + PEN0 < best) { best = m + PEN0; bsad = m; bs = 1; }
         }
-        short *v = f->mv + 3 * (j * nx + i); v[0] = (short)bx; v[1] = (short)by; v[2] = 0;
+        for (int dy = -R; dy <= R; dy++) for (int dx = -R; dx <= R; dx++) {
+            if (!dx && !dy) continue;
+            int pen = PEN0 + PEN1 * (abs(dx) + abs(dy));
+            if ((m = blockSad(f, f->rv, f->src, x0, y0, bw, bh, dx, dy)) >= 0 && m + pen < best) { best = m + pen; bsad = m; bx = dx; by = dy; bs = 0; }
+        }
+        short *v = f->mv + 4 * (j * nx + i); v[0] = (short)bx; v[1] = (short)by; v[2] = 0; v[3] = (short)bs;
         sad[j * nx + i] = bsad < (1 << 30) ? (bsad + 8) / 16 : 1 << 30;      /* whole levels, for the noise judgement below */
     }
     /* the noise: the tenth-best block's difference; a block is matched within 2 x noise + 4 levels */
-    int n = nx * ny, cnt[256] = {0}, tenth = 0, acc = 0;
+    int cnt[256] = {0}, tenth = 0, acc = 0, fresh = 0;
     for (int i = 0; i < n; i++) cnt[sad[i] > 255 ? 255 : sad[i]]++;
     for (int l = 0; l < 256; l++) { acc += cnt[l]; if (acc * 10 >= n) { tenth = l; break; } }
-    int lim = 2 * tenth + 4, fresh = 0;
-    for (int i = 0; i < n; i++) if (sad[i] <= lim) f->mv[3 * i + 2] = 1;
-    /* A vector of its own only where a neighbouring matched block agrees with it (to a pixel): a real moving thing covers several blocks,
-       while flickering leaves now and then fit a shifted copy of themselves by chance, and moving their history made the repeating-movement
-       filter learn them again (tests/motion_test.py). A lone vector goes back to the whole picture's shift. */
+    int lim = 2 * tenth + 4;
+    for (int i = 0; i < n; i++) if (sad[i] <= lim) f->mv[4 * i + 2] = 1; else fresh++;
+    if (fresh * 6 >= n && fresh >= 6) {                                 /* the second movement, over the unmatched blocks */
+        uint8_t *mask = f->tmp;                                          /* free until the colours are carried */
+        for (int yy = 0; yy < h; yy++) for (int x = 0; x < w; x++) mask[yy * w + x] = !f->mv[4 * ((yy / B) * nx + x / B) + 2];
+        Sim g2 = globalModel(f, mask);
+        int same = fabs(g2.a - f->mod.a) < 1e-9 && fabs(g2.b - f->mod.b) < 1e-9 && fabs(g2.tx - f->mod.tx) < 1.5 && fabs(g2.ty - f->mod.ty) < 1.5;
+        if (!same && !(simIsShift(g2) && g2.tx == 0 && g2.ty == 0)) {
+            f->mod2 = g2; warpPrevious(f, g2, f->tv, src2);
+            for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++) {
+                short *v = f->mv + 4 * (j * nx + i);
+                if (v[2]) continue;
+                int x0 = i * B, y0 = j * B, bw = x0 + B > w ? w - x0 : B, bh = y0 + B > h ? h - y0 : B;
+                int best = 1 << 30, bsad = 1 << 30, bx = 0, by = 0, m;
+                for (int pass = 0; pass < 2; pass++) {                  /* every second place, then the places around the best (faster) */
+                    int cx = bx, cy = by, r = pass ? 1 : R, st = pass ? 1 : 2;
+                    for (int dy = cy - r; dy <= cy + r; dy += st) for (int dx = cx - r; dx <= cx + r; dx += st) {
+                        if (pass && dx == cx && dy == cy) continue;
+                        int pen = dx || dy ? PEN0 + PEN1 * (abs(dx) + abs(dy)) : 0;
+                        if ((m = blockSad(f, f->tv, src2, x0, y0, bw, bh, dx, dy)) >= 0 && m + pen < best) { best = m + pen; bsad = m; bx = dx; by = dy; }
+                    }
+                }
+                if (bsad < (1 << 30) && (bsad + 8) / 16 <= lim) { v[0] = (short)bx; v[1] = (short)by; v[2] = 1; v[3] = 2; }
+            }
+        }
+    }
+    /* A vector of its own only where a neighbouring matched block agrees with it (the same movement, to a pixel): a real moving thing covers
+       several blocks, while flickering leaves now and then fit a shifted copy of themselves by chance, and moving their history made the
+       repeating-movement filter learn them again (tests/motion_test.py). A lone vector goes back to the whole picture's movement. */
     for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++) {
-        short *v = f->mv + 3 * (j * nx + i);
-        if (!v[2] || (v[0] == gx && v[1] == gy)) continue;
+        short *v = f->mv + 4 * (j * nx + i);
+        if (!v[2] || (!v[0] && !v[1] && !v[3])) continue;
         int agree = 0;
         for (int q = -1; q <= 1 && !agree; q++) for (int p = -1; p <= 1 && !agree; p++) {
             int jj = j + q, ii = i + p; if ((!q && !p) || jj < 0 || ii < 0 || jj >= ny || ii >= nx) continue;
-            const short *u = f->mv + 3 * (jj * nx + ii);
-            agree = u[2] && abs(u[0] - v[0]) <= 1 && abs(u[1] - v[1]) <= 1;
+            const short *u = f->mv + 4 * (jj * nx + ii);
+            agree = u[2] && u[3] == v[3] && abs(u[0] - v[0]) <= 1 && abs(u[1] - v[1]) <= 1;
         }
-        if (!agree) { v[0] = (short)gx; v[1] = (short)gy; v[2] = gsad[j * nx + i] <= lim; }
+        if (!agree) { v[0] = v[1] = v[3] = 0; v[2] = gsad[j * nx + i] <= lim; }
     }
-    for (int i = 0; i < n; i++) if (!f->mv[3 * i + 2]) fresh++;
+    fresh = 0;
+    for (int i = 0; i < n; i++) { if (!f->mv[4 * i + 2]) fresh++; else if (f->mv[4 * i + 3] == 2) f->mSecond++; }
     f->mFresh = fresh; f->mBlocks = n;
     free(sad);
 }
 
-/* Carries a per-pixel array (elem bytes a pixel) of the previous picture along the motion field into dst; pixels of unmatched blocks, or whose
-   source falls outside the picture, get `none` in every byte. */
+/* Carries a per-pixel array (elem bytes a pixel) of the previous picture along the motion field into dst. A block that matched nothing
+   takes the whole picture's movement: the hold drops a carried colour that is clearly wrong anyway, and colours carried from different
+   places by neighbouring blocks left square steps in soft borders (0.35, the phone clip of tools/pan); with a still camera that is its own
+   place, as before. Where the source falls outside the picture: keep, the value at the pixel's own place; else `none` in every byte. */
 static void carry(const Flat *f, const uint8_t *src, uint8_t *dst, int elem, uint8_t none, int keep) {
     int w = f->w, h = f->h, B = motionBlock(f), nx = (w + B - 1) / B;
-    for (int yy = 0; yy < h; yy++) for (int x = 0; x < w; x++) {
-        const short *v = f->mv + 3 * ((yy / B) * nx + x / B);
-        int sx = x + v[0], sy = yy + v[1];
-        uint8_t *d = dst + ((size_t)yy * w + x) * elem;
-        if (!v[2] && keep) memcpy(d, src + ((size_t)yy * w + x) * elem, (size_t)elem);   /* no match: as before 0.34, the same place */
-        else if (!v[2] || sx < 0 || sy < 0 || sx >= w || sy >= h) memset(d, none, (size_t)elem);
-        else memcpy(d, src + ((size_t)sy * w + sx) * elem, (size_t)elem);
+    const int32_t *src2 = f->src + (size_t)w * h;
+    for (int yy = 0; yy < h; yy++) for (int bi = 0; bi < nx; bi++) {
+        const short *v = f->mv + 4 * ((yy / B) * nx + bi);
+        int x1 = (bi + 1) * B > w ? w : (bi + 1) * B, sy = yy + v[1];
+        const int32_t *map = !v[2] ? f->src + (size_t)yy * w : v[3] == 2 ? src2 : f->src;
+        for (int x = bi * B; x < x1; x++) {
+            int from, sx = x + v[0];
+            if (!v[2]) from = map[x];
+            else if (v[3] == 1) from = yy * w + x;
+            else from = sx >= 0 && sy >= 0 && sx < w && sy < h ? map[sy * w + sx] : -1;
+            size_t i = (size_t)yy * w + x;
+            if (elem == 1) dst[i] = from >= 0 ? src[from] : keep ? src[i] : none;
+            else if (from >= 0) memcpy(dst + i * elem, src + (size_t)from * elem, (size_t)elem);
+            else if (keep) memcpy(dst + i * elem, src + i * elem, (size_t)elem);
+            else memset(dst + i * elem, none, (size_t)elem);
+        }
     }
 }
 
@@ -737,6 +933,16 @@ static void carryHistory(Flat *f) {
         carry(f, arr[a], f->ru, 1, none[a], 1);
         for (size_t i = 0; i < n; i++) arr[a][i] = (none[a] == 255 && f->ru[i] == 255) ? f->raw[i] : f->ru[i];
     }
+}
+
+/* The movement since the coder's mark, as x' = m0 x + m1 y + m2, y' = m3 x + m4 y + m5 (present to then): the last picture's model applied
+   first, then what came before. */
+static void addToTotal(Flat *f) {
+    Sim g = f->mod; double cx = (f->w - 1) * 0.5, cy = (f->h - 1) * 0.5, *c = f->cum;
+    double g0 = g.a, g1 = -g.b, g2 = cx - g.a * cx + g.b * cy + g.tx, g3 = g.b, g4 = g.a, g5 = cy - g.b * cx - g.a * cy + g.ty;
+    double n0 = c[0] * g0 + c[1] * g3, n1 = c[0] * g1 + c[1] * g4, n2 = c[0] * g2 + c[1] * g5 + c[2];
+    double n3 = c[3] * g0 + c[4] * g3, n4 = c[3] * g1 + c[4] * g4, n5 = c[3] * g2 + c[4] * g5 + c[5];
+    c[0] = n0; c[1] = n1; c[2] = n2; c[3] = n3; c[4] = n4; c[5] = n5;
 }
 
 int flat_run(Flat *f, int smooth, int hold, int clean, int ignore) {
@@ -768,10 +974,11 @@ int flat_run(Flat *f, int smooth, int hold, int clean, int ignore) {
     }
     /* Motion compensation (0.34): the previous labels moved with the scene, 255 where a block matched nothing (decided afresh). */
     int mc = f->motion && f->haveRy;                                    /* also on a new palette: the shift still counts for the coder */
-    f->gdx = f->gdy = f->mFresh = f->mBlocks = 0;
-    if (mc) { motionField(f); mc = f->mv != NULL; f->cumX += f->gdx; f->cumY += f->gdy; }
+    f->mFresh = f->mBlocks = 0;
+    f->mod = simShift(0, 0);
+    if (mc) { motionField(f); mc = f->mv != NULL; if (mc) addToTotal(f); }
     mc = mc && !fresh;
-    if (mc) carry(f, f->raw, f->tmp, 1, 255, 1);
+    if (mc) carry(f, f->raw, f->tmp, 1, 255, 0);
     for (int i = 0; i < n; i++) {
         int y = f->y[i], u = f->u[i], v = f->v[i], bd;
         int best = nearest(f, y, u, v, &bd);

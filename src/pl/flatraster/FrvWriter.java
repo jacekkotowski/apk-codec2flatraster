@@ -11,7 +11,7 @@ import java.io.OutputStream;
  * Writes a .frv file: posterized video plus DRED voice as small self-checking packets.
  *
  * Version 4 (Exact and Puppet files from 0.20) has short packets: see writeShort. Versions 2 and 3 have the long packet below.
- * Header, 14 bytes: "FRV1", version (2, or 3 or 4 when the video codec is 3, Exact: each KEY/DELTA packet then holds one picture of jni/flatcode.c, see tools/coder/flatcoder.py for its layout), video codec (0 H.264, 1 HEVC, 2 AV1, 3 Exact), width (2), height (2), DRED bitstream version, DRED level q, CRC16 (2).
+ * Header, 14 bytes: "FRV1", version (2, or 3 to 6 when the video codec is 3 or more, Exact: each KEY/DELTA packet then holds one picture of jni/flatcode.c, see tools/coder/flatcoder.py for its layout), video codec (0 H.264, 1 HEVC, 2 AV1, 3 Exact), width (2), height (2), DRED bitstream version, DRED level q, CRC16 (2).
  * Version 1 (up to 0.12) had Codec 2 voice: byte 10 was the Codec 2 mode, byte 11 was 0.
  * Codec 6, Puppet: as codec 5 below plus a third object of one point per picture, the background's shift since the key picture (512 + shift in units of width/320;
  * codec 5 was 0.26 to 0.28, 0.19 to 0.25 was codec 4; both refused now). Layout of codec 5 and 6: (codec 4 was the first layout, 0.19 to 0.25: 22 face points and 8 body points at 1/160 of the width; refused now). Layout of 5: 30 face points
@@ -24,7 +24,7 @@ import java.io.OutputStream;
  * All numbers are big-endian. Each packet can be checked alone, so a damaged part costs only itself.
  */
 final class FrvWriter implements Closeable {
-    static final int VERSION = 2, VERSION_EXACT = 3, VERSION_SHORT = 4, VERSION_MOVED = 5, HEADER = 14, OVERHEAD = 12;   // 3: Exact files of 0.18 and Puppet files of 0.19 (long packets); 4: codecs 3 and 4 with short packets; 5 (0.34): as 4, and an Exact DELTA packet starts with the shift it is coded against (two signed bytes, jni/exactjni.c)
+    static final int VERSION = 2, VERSION_EXACT = 3, VERSION_SHORT = 4, VERSION_MOVED = 5, VERSION_TURNED = 6, HEADER = 14, OVERHEAD = 12;   // 3: Exact files of 0.18 and Puppet files of 0.19 (long packets); 4: codecs 3 and 4 with short packets; 5 (0.34): as 4, and an Exact DELTA packet starts with the shift it is coded against (two signed bytes); 6 (0.35): with shift, turn and zoom (four signed bytes, jni/flatmove.h)
     static final int SYNC0 = 0xF5, SYNC1 = 0x7A;
     static final int CONFIG = 1, KEY = 2, DELTA = 3, AUDIO = 4, POINTS = 5, FACE = 6;   // FACE (0.31, Puppet): the face picture of the key before it, after the key's first POINTS packet (FacePicture); first byte the canvas shape (FacePicture.SHAPE); from 0.32 also album entries (first byte 128 + the shape, after their picture's POINTS packet, FaceAlbum); older players skip what they don't know
     static final int AVC = 0, HEVC = 1, AV1 = 2, EXACT = 3, OLD_PUPPET = 4, OLD_PUPPET2 = 5, PUPPET = 6; // EXACT: the posterized picture coded by Exact (jni/flatcode.c), no phone video codec; file version 3
@@ -44,7 +44,7 @@ final class FrvWriter implements Closeable {
     FrvWriter(OutputStream o, int codec, int width, int height, int bitstream, int q) throws IOException {
         out = o;
         shortPackets = codec >= EXACT;
-        byte[] h = {'F', 'R', 'V', '1', (byte) (codec >= EXACT ? VERSION_MOVED : VERSION), (byte) codec, (byte) (width >> 8), (byte) width, (byte) (height >> 8), (byte) height, (byte) bitstream, (byte) q, 0, 0};
+        byte[] h = {'F', 'R', 'V', '1', (byte) (codec >= EXACT ? VERSION_TURNED : VERSION), (byte) codec, (byte) (width >> 8), (byte) width, (byte) (height >> 8), (byte) height, (byte) bitstream, (byte) q, 0, 0};
         int c = crc16(h, 0, 12);
         h[12] = (byte) (c >> 8); h[13] = (byte) c;
         out.write(h); bytes = HEADER;

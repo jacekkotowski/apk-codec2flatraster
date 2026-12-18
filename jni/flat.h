@@ -57,16 +57,22 @@ void flat_set_track(Flat *f, int threshold, int full);
 /* Border rounding: 0 off, 1 or 2 passes of a 5x5 most-common-colour filter after everything else. */
 void flat_set_round(Flat *f, int passes);
 
-/* Motion compensation (0.34, on unless switched off): before the hold rule compares a pixel with the previous picture, the previous picture's
-   colours are carried along with the scene: each block of the picture finds where it was in the previous one (the whole picture's shift
-   first, then a small search per block), so a border that moved is compared with itself, not with whatever was at that place before. A block
-   that matches nothing well (new things coming in, a turn of the head) is decided afresh. The repeating-movement history moves the same way.
-   flat_motion: the last picture's shift (in pixels, previous to present) and how many blocks were decided afresh, of how many. */
+/* Motion compensation (0.34, on unless switched off; turn and zoom 0.35): before the hold rule compares a pixel with the previous picture,
+   the previous picture's colours are carried along with the scene: the whole picture's movement is found first (shift, turn and zoom), then
+   each block of the picture looks a few pixels around where that movement puts it, so a border that moved is compared with itself, not with
+   whatever was at that place before. A block that matches nothing well (new things coming in, a turn of the head) keeps the colours at its
+   own place. The repeating-movement history moves the same way.
+   flat_motion: the last picture's shift at the centre (in pixels, present to previous) and how many blocks matched nothing, of how many;
+   flat_motion_turn: its turn (degrees) and zoom. */
 void flat_set_motion(Flat *f, int on);
 void flat_motion(const Flat *f, int *dx, int *dy, int *fresh, int *blocks);
-/* The shifts of all pictures since flat_create added up (x, y): the Exact coder takes the difference since the last picture it sent as the
-   shift to code its delta against (0.34). */
-void flat_motion_total(const Flat *f, int *x, int *y);
+void flat_motion_turn(const Flat *f, double *degrees, double *zoom);
+/* How many blocks took the second movement (0.35: a person and the room behind them move differently when the phone moves). */
+int flat_motion_second(const Flat *f);
+/* The movement of all pictures since flat_motion_mark (or flat_create), present to then: x' = m0 x + m1 y + m2, y' = m3 x + m4 y + m5. The
+   Exact coder codes its delta against the last picture it sent moved by this, and marks when it sends (0.35). */
+void flat_motion_since(const Flat *f, double m[6]);
+void flat_motion_mark(Flat *f);
 
 /* Holds the face still: the part of the camera frame that becomes the picture is a window that follows the face, and the focus box
    follows it too. Call before every flat_load_* and flat_gather with the face rectangle the camera reported, in the camera frame's own

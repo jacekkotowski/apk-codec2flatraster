@@ -4,6 +4,7 @@ Last updated: 2026-12-17 (0.31: Puppet face picture; 0.30: triangle mesh; next: 
 
 ## Start here
 
+- **0.35 (2026-12-18): borders follow big hand-held moves with turns and zooms.** The owner asked to handle big hand-held moves with rotation. The motion model is now shift, turn and zoom (`globalModel`), with a second movement for blocks the first leaves unmatched (a person and the room behind them move differently when the phone moves: what the phone clip of `tools/pan` showed), unmatched blocks carried by the whole movement (no square steps), and the Exact coder's delta moved the same way (file version 6, `jni/flatmove.h`). Built and tested on a computer; **not run on a phone**. Exact recordings of 0.34 and older no longer play. Measurements and what to look at on the phone: "0.35" below.
 - **0.34 (2026-12-18): colour borders follow the camera (motion compensation).** The owner saw on the phone with 0.33 that when the camera moves, the colour borders fray and fall apart. Cause: the filter's hold (a pixel keeps its old colour unless a new one fits clearly better, `HOLD`) took the old colour at the same place of the screen, so under a moving camera it kept colours that had already moved away. Now `flat_run` estimates the motion between pictures (light matched first, then the whole picture's shift, then a vector per block near that shift) and carries the old colours, and the "Ignore" history, along the vectors; the Exact coder codes each delta against the previous picture moved by the shift. Built and tested on a computer; **not run on a phone**. Exact recordings of 0.33 and older no longer play (file version 5). Not helped: big hand-held turns of a selfie camera (rotation, perspective). Measurements and what to look at on the phone: "0.34" below.
 - **0.33 (2026-12-17): the face picture reaches from forehead to chin.** On the clip the old canvas (2.4 ED x 3 ED, eyes 1.25 ED from the top) ended 12 canvas pixels above the brows and above the chin (chin at canvas row 71 of 60), so the pasted face was cut by straight lines across the forehead and under the mouth (the "straight edge" open since 0.31). The canvas is now 3 ED x 5 ED with the eyes 2 ED from the top (60 x 100), marked in the FACE packet's first byte (`FacePicture.SHAPE` = 64 + ED); 0.31 and 0.32 face pictures still play; players before 0.33 skip the new ones (they show the key picture alone). Measured (section "0.33"): face error 7.3 to 5.6 (24% lower), 273 to 328 bytes per key picture. Fading the old canvas's edges instead was tried and made the error worse (it blends in the key's flat colours). Tests in `tests/PuppetTest.java` (the first byte, the old shape still plays, the forehead is covered); `tests/run.sh` passes. **Not seen on a phone.** Phone test: is the straight line across the forehead gone, and the one under the mouth? Is the face recognisable? Any pause at a key picture (making it takes about 40 ms on a computer instead of 30)?
 - **0.32 (2026-12-17): face album, as a setting that is off.** `FaceAlbum`: with the recorder setting **Face album when recording** on, the recorder sends an album entry (a FACE packet after a POINTS packet, coded as an Exact delta against the key's face picture, changed only in the mouth and eye boxes, after a light correction) whenever the present face is further than `SEND` (3.5 canvas pixels, weighted: mouth opening, lip gap, mouth width, eyelids, nose position) from every face it has sent; at most 12 per key picture, 0.4 s apart. The player keeps every face it has, picks the nearest for each frame by the same rule (costs no bits) and warps only from that face's points. **Measured on two public clips it showed no gain** (section "0.32"), so it is **off by default**; off, files are byte for byte as in 0.31. The player always uses entries a file has. Tests in `tests/PuppetTest.java` (off by default, an open mouth is sent once as 19 bytes, not again, read back with nothing skipped, the player shows the dark open mouth, a closed mouth shows the key's face again, the background far away moves no more); `tests/run.sh` passes. **Not seen on a phone.** Phone test, only if the owner wants it: setting on, open the mouth wide, blink, come close to the camera; then play back with the setting off and compare. If it shows no gain there either, remove it.
@@ -99,6 +100,51 @@ Last updated: 2026-12-17 (0.31: Puppet face picture; 0.30: triangle mesh; next: 
 - 0.11, the owner's exact idea: a brand-new palette every picture, each new colour shown as the nearest colour of the previous picture if within a threshold. Borders 0.92 to 0.99x ideal. Stream at threshold 16 (and 28): still 1.91 (1.91), drift 3.71 (3.91), soft moving 3.61 (3.45), light change 3.60 (3.51) kbps, against 1.45, 3.30, 3.03, 3.33 with locked colours. A fresh palette lands slightly differently on each noisy picture, which moves borders a little every time.
 
 None of this is measured on real footage yet. Next measurement: the same tests on clips from the phone.
+
+## 0.35: turns, zooms and a second movement (2026-12-18)
+
+Asked for by the owner after 0.34: "Now handle big hand-held moves with rotation."
+
+**What the phone clip showed first** (public selfie clip of `tools/pan`, ORB feature points matched between pictures 1/6 s apart): shifts of up to a third of the picture, zooms of 0.82 to 1.13 (the arm moves in and out) and turns of up to 5 degrees. And a second thing a turn alone would not fix: it is a selfie, and when the phone moves, the person and the room behind them move differently (the camera swings around the person), so one movement for the whole picture can follow only one of them; with 0.34, half the blocks matched nothing.
+
+**In the filter** (`jni/flat.c`):
+
+1. `globalModel`: the whole picture's movement as shift, turn and zoom (`Sim`). On pictures about 40 pixels wide: all plain shifts up to a third of the width, then turns of -9 to 9 degrees by 3 and zooms of 0.88 to 1.12 by 0.06 near the two best shifts (3/8 of a level per step must be won). Refined at full size, one number at a time, steps halved down to half a pixel. The best whole-pixel shift is kept unless the turn or zoom fits better by half a level and a sixteenth (a chance turn of 0.75 degrees beat the true shift on a pan). Standing still unless clearly better (a tenth and a level), a plain shift judged over the middle of the picture as in 0.34 (over the whole picture, chance shifts of a held face got through: `tests/hold_test.py` head box 12698 B against 9352), a turn or zoom over every pixel it keeps in the picture (a turn about the middle hardly moves the middle: a 2 degree turn was refused). Refining also when the small pictures say "still" (a shake of a pixel or two is smaller than their pixel).
+2. `warpPrevious`: the previous picture moved by that movement, with the place each pixel came from; the blocks search plain shifts of up to +-6 pixels on it as in 0.34 (same penalties), and the colours are carried through the same places.
+3. A second movement: where at least a sixth of the blocks match nothing, `globalModel` again over those blocks alone (a mask), and they may take it (`flat_motion_second`).
+4. Unmatched blocks carry their colours by the whole movement instead of keeping them at their place: colours carried from different places by neighbouring blocks left square steps in soft borders (seen on the phone clip); the hold drops a clearly wrong carried colour anyway; with a still camera it is the same as before.
+
+**In the Exact coder** (`jni/flatmove.h`, shared with `tools/pan/pan.c`): a delta starts with a flag byte, then the shift (2 bytes) if any, then turn (1/256 radian) and zoom ((zoom - 1) in 1/512) if any: 1 byte for a still camera, 3 for a pan, 5 for a turn. The moved picture is computed in whole numbers (sine and cosine as short series), so the coder and every player move it alike. The filter's movement since the last picture sent (`flat_motion_since`, `flat_motion_mark`) is the guess; the coder tries it, shifts +-2 around it, its turn and zoom a step either way and none, and of the one with the fewest changed pixels, the guess and none sends whichever codes smallest (the fewest changed pixels cost 8% more on a still camera). File version 6 (`FrvWriter.VERSION_TURNED`); Exact files of older versions are refused with a message.
+
+**Measured.** Made-up camera paths over a still scene (`tools/pan/synth.py`, 160 x 120, now with "turn": turned to and fro by up to 8 degrees, and "hand": turned, nearer and further by up to 10% and moved). "moved": colour changed from the previous picture at the same place of the scene (lower is better). The estimated movement against the truth: picture corners within 1.4 pixels (median 0.5 to 1.0) with turns up to 11 degrees and zooms of 0.91 to 1.09.
+
+| path, pictures a second | 0.33 | 0.34 | 0.35 | no hold |
+|-|-|-|-|-|
+| turn, 2 | 13.8% | (not measured) | 5.3% | 7.3% |
+| hand, 2 | 23.3% | | 7.5% | 12.6% |
+| turn, 6 | 8.3% | | 4.1% | 5.9% |
+| hand, 6 | 13.6% | | 4.6% | 7.1% |
+| fast pan, 2 | 5.2% | 3.7% | 1.4% | 2.5% |
+| pan, slow pan, shake, still (2 and 6) | as in "0.34" | | the same as 0.34 (within 0.1) | |
+
+Real clips (`tools/pan/follow.py`): optical flow (OpenCV Farneback) turned out useless as a yardstick on the phone clip: where the camera moved more than a few pixels it reported no movement over half the picture, consistently both ways, which favours keeping colours where they were. Matched feature points (ORB, both ways, ratio test) do not have that fault. Share of point pairs whose colour did not come along (lower is better):
+
+| clip, pictures a second, width | 0.33 | 0.34 | 0.35 | no hold |
+|-|-|-|-|-|
+| phone selfie, 2, 160 | 52.1% | 52.9% | 52.1% | 49.8% |
+| phone selfie, 2, 320 | 46.1% | 46.9% | 40.2% | 49.4% |
+| phone selfie, 6, 160 | 50.6% | 49.4% | 45.3% | 49.3% |
+| phone selfie, 6, 320 | 34.1% | 32.4% | 31.3% | 34.2% |
+| tacoma (small moves), 2, 320 | 15.0% | 13.2% | 12.7% | 16.0% |
+| tacoma, 6, 320 | 12.7% | 11.7% | 11.4% | 14.7% |
+
+The phone clip gains less than the made-up paths: its pictures are blurred and change by up to a third between pictures (only about 250 point pairs at 2 a second). Flicker on the still parts of kirland (still camera): the same as 0.34 (`stillpart.py`). `tests/hold_test.py` head box 9383 B (0.34: 9352), x264 8616 (8488), svt 5929 (5883); `tests/motion_test.py` as 0.34.
+
+Exact bytes, 4 s at 160 x 120 (0.34, then 0.35): made-up turn 7204 to 5157 (2/s) and 19869 to 13777 (6/s), hand 7455 to 5731 and 21141 to 14936, phone selfie 5684 to 5443 and 17300 to 16682, tacoma 2809 to 2755, kirland 1936 to 1929 and 2973 to 2951, pan 748 to 701, shake 694 to 647. `tests/ExactTest.java`: a turn of 2 degrees and 1% nearer per picture, 3091 B against 9660 without motion compensation.
+
+Time for the motion search on this computer, per picture (0.34, then 0.35): 160 x 120 2 to 9 ms, 320 x 240 12 to 17 ms, 480 x 360 37 to 28 ms; a phone is slower, not measured there.
+
+**Open:** the phone selfie at 2 pictures a second at 160 wide is no better (the pictures differ too much); more real phone clips are needed. **What to look at on the phone:** record while holding the phone at arm's length and turning it, bringing it nearer and further, and walking; and a selfie while moving the phone: do the colour borders stay on the face and on the room? Record Exact for 30 s while turning the phone and compare the file size with 0.34's (if remembered) or with a still camera.
 
 ## 0.34: motion compensation (2026-12-18)
 
