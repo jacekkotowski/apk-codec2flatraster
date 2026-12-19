@@ -16,7 +16,9 @@ t = np.array([int(r['t']) for r in rows]); gi = np.array([float(r['gap_in']) for
 d = np.diff(t)
 print(f"{len(t)} pictures, gaps between pictures: median {np.median(d):.0f} ms, {np.sum(d > 300)} longer than 300 ms (longest {d.max()} ms), {1000 * (len(t) - 1) / (t[-1] - t[0]):.1f} pictures a second")
 print(f"lip gap: inner 0 to {gi.max():.2f} px, outer {go.min():.2f} to {go.max():.2f} px; eye distance {np.mean([float(r['eyes']) for r in rows]):.1f} px")
-speech = (t > 1500) & (t < 7900)             # the part with speech, set from the loudness print
+on = np.nonzero(db > 55)[0] * 10              # the part with speech: from the first loud 10 ms to the last, with 300 ms either side
+speech = (t > on[0] - 300) & (t < on[-1] + 300)
+print(f"speech from {on[0]} to {on[-1]} ms")
 def at(ms):
     i = np.clip((ms / 10).astype(int), 0, len(loud) - 1); return loud[i]
 best = None
