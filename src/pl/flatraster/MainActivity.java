@@ -284,7 +284,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
             }
             if (recording && enc != null) {
                 // Still pictures: compare with the last stored picture, not the last frame, so slow changes add up and get stored.
-                int still = stillLvl;
+                int still = wantCodec == FrvWriter.PUPPET ? 0 : stillLvl;   // Puppet: every picture carries the points (a skipped picture froze the lips)
                 if (still > 0 && frames > 0 && r != 1 && Flat.changed(flat) * 1000L < (long) STILL[still - 1] * fw * fh) skipped++;
                 else {
                     try {
@@ -555,7 +555,6 @@ public class MainActivity extends Activity implements CameraSource.Listener {
                 lockLight = o.optBoolean("lock", lockLight);
                 PuppetDraw.lines = Math.max(0, Math.min(3, o.optInt("plines", 3)));
                 PuppetDraw.lipGain = Math.max(10, Math.min(40, o.optInt("plips", 13))) / 10f;
-                FaceAlbum.record = o.optBoolean("palbum", false);
                 PuppetEncoder.turnKeys = o.optBoolean("pturn", true);
                 wantCodec = Math.max(-1, Math.min(FrvWriter.PUPPET, o.optInt("codec", wantCodec)));
                 if (wantCodec == FrvWriter.OLD_PUPPET || wantCodec == FrvWriter.OLD_PUPPET2) wantCodec = FrvWriter.PUPPET;   // a setting stored by 0.19 to 0.28

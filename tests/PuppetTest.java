@@ -374,61 +374,7 @@ public class PuppetTest {
             check(new FrvReader(files[1]).skippedBytes == 0, "a file with a FACE packet reads with nothing skipped");
             fe.close(); without.close(); with.close();
         }
-        // the face album (0.32, a recorder setting, off by default): an open mouth is sent once, as a small entry; the player shows it when the
-        // points open the mouth, and the key's face when they close it
-        {
-            int fw = 320, fh = 240; float[] closed = realFace(80, 70), open = closed.clone();
-            for (int i : new int[]{15, 17, 19, 24, 25, 28, 29}) open[2 * i + 1] += 5;            // lower lip, its extra points and the chin drop 5
-            byte[] shut = facesFrame(fw, fh, true), wide = facesFrame(fw, fh, true);
-            for (int y = 0; y < fh; y++) for (int x = 0; x < fw; x++) {                          // the open mouth: a dark hole with teeth on top
-                double qx = x / 2.0, qy = y / 2.0; if (Math.abs(qx - 80) >= 7 || qy < 80 || qy > 87) continue;
-                int c = qy < 82 ? 0xfff0f0e6 : 0xff1e0a0a, i = (y * fw + x) * 4;
-                wide[i] = (byte) (c >> 16); wide[i + 1] = (byte) (c >> 8); wide[i + 2] = (byte) c;
-            }
-            check(!FaceAlbum.record, "face album: off by default when recording");
-            int[][] u = new int[2][64]; float[][] pu = new float[2][];
-            for (int k = 0; k < 2; k++) { float[] src = k == 0 ? closed : open; for (int i = 0; i < 60; i++) u[k][i] = (int) Math.rint(src[i] * PuppetDraw.UNITS / w); u[k][60] = u[k][61] = u[k][62] = u[k][63] = PuppetDraw.CAM_ZERO; pu[k] = PuppetDraw.unitsToPixels(u[k], 0, 30, true, w); }
-            FaceAlbum.Sender as = new FaceAlbum.Sender();
-            byte[] base = as.key(shut, fw, fh, pu[0], w, h);
-            byte[] noNew = as.picture(shut, fw, fh, pu[0], w, h, 1000);
-            byte[] entry = as.picture(wide, fw, fh, pu[1], w, h, 2000);
-            byte[] again = as.picture(wide, fw, fh, pu[1], w, h, 3000);
-            check(base != null && noNew == null, "face album: the key's own face is not sent again");
-            check(entry != null && entry.length < 200, "face album: an open mouth is sent as an entry of " + (entry == null ? -1 : entry.length) + " bytes");
-            check(again == null && as.entries == 1, "face album: the same open mouth is not sent twice");
-            byte[][] af = new byte[2][];
-            for (int withEntry = 0; withEntry < 2; withEntry++) {
-                Points pe = new Points(PuppetDraw.SIZES);
-                ByteArrayOutputStream fb = new ByteArrayOutputStream(); FrvWriter fw2 = new FrvWriter(fb, FrvWriter.PUPPET, w, h, FrvReader.BITSTREAM, 9);
-                Exact fex = new Exact(w, h); Exact.Coded kc = fex.encode(flat, true); fex.close();
-                fw2.write(FrvWriter.KEY, 0, kc.data, 0, kc.data.length);
-                byte[] q = pe.encode(new int[]{1, 0, 1}, u[0]); fw2.write(FrvWriter.POINTS, 0, q, 0, q.length);
-                fw2.write(FrvWriter.FACE, 0, base, 0, base.length);
-                q = pe.encode(new int[]{1, 0, 1}, u[1]); fw2.write(FrvWriter.POINTS, 500, q, 0, q.length);
-                if (withEntry == 1) fw2.write(FrvWriter.FACE, 500, entry, 0, entry.length);
-                q = pe.encode(new int[]{1, 0, 1}, u[0]); fw2.write(FrvWriter.POINTS, 1000, q, 0, q.length);
-                q = pe.encode(new int[]{1, 0, 1}, u[0]); fw2.write(FrvWriter.POINTS, 1500, q, 0, q.length);
-                fw2.close(); af[withEntry] = fb.toByteArray(); pe.close();
-            }
-            check(new FrvReader(af[1]).skippedBytes == 0, "face album: a file with an entry reads with nothing skipped");
-            PuppetPlayback p0 = new PuppetPlayback(new FrvReader(af[0])), p1 = new PuppetPlayback(new FrvReader(af[1]));
-            int[] o0 = p0.frameAt(500), o1 = p1.frameAt(500), still = p1.frameAt(0); int mouth = 0, away0 = 0, away1 = 0, dark0 = 0, dark1 = 0;
-            for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) {
-                int i = yy * w + xx; boolean inMouth = Math.abs(xx - 80) < 9 && yy > 77 && yy < 90;
-                if (inMouth && o0[i] != o1[i]) mouth++;
-                if (xx < 16 || xx > 144 || yy < 18) { if (o0[i] != still[i]) away0++; if (o1[i] != still[i]) away1++; }
-                if (inMouth) { if (luma(o0[i]) < 60) dark0++; if (luma(o1[i]) < 60) dark1++; }
-            }
-            check(mouth > 20, "face album: with the entry the open mouth looks different (" + mouth + " pixels)");
-            check(away1 <= away0, "face album: with the entry the background far from the mouth moves no more than without (" + away1 + " pixels against " + away0 + ")");
-            check(dark1 > dark0, "face album: the entry shows the dark open mouth (" + dark1 + " dark pixels against " + dark0 + " from the warp alone)");
-            int[] c0 = p0.frameAt(1500), c1 = p1.frameAt(1500);
-            check(java.util.Arrays.equals(c0, c1), "face album: a closed mouth again shows the key's face, as without the entry");
-            PuppetPlayback.useAlbum = false; PuppetPlayback p2 = new PuppetPlayback(new FrvReader(af[1]));
-            check(java.util.Arrays.equals(p2.frameAt(500), o0), "face album: the player's switch turns entries off");
-            PuppetPlayback.useAlbum = true;
-            p0.close(); p1.close(); p2.close();
-        }
+        check(FacePicture.decode(new byte[]{(byte) (128 + FacePicture.SHAPE), 0, 0}) == null, "an album entry of 0.32 (removed in 0.44) is ignored, not drawn");
         // 0.37: two layers. The key's person mask is sent (MASK packet), the room is filled where the person was, the person is moved by the points
         // and the room only by the camera
         {

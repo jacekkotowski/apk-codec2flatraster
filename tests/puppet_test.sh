@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 O=$(mktemp -d)
 JH=$(dirname $(dirname $(readlink -f $(which javac))))
 gcc -O1 -g -Wall -fPIC -shared -fsanitize=address,undefined -fno-sanitize-recover=undefined -I$JH/include -I$JH/include/linux -o $O/libflat.so jni/flatjni.c jni/exactjni.c jni/pointsjni.c jni/flat.c jni/flatcode.c jni/motion.c jni/smooth.c -lm
-javac -nowarn -d $O src/pl/flatraster/{Flat,Exact,ExactEncoder,Points,PuppetDraw,PuppetPlayback,MouthTrack,Ink,FacePicture,FaceAlbum,ShiftEstimator,PictureEncoder,FrvWriter,FrvReader}.java tests/ExactTest.java tests/PuppetTest.java 2>&1 | grep -v "^Picked up" || true
+javac -nowarn -d $O src/pl/flatraster/{Flat,Exact,ExactEncoder,Points,PuppetDraw,PuppetPlayback,MouthTrack,Ink,FacePicture,ShiftEstimator,PictureEncoder,FrvWriter,FrvReader}.java tests/ExactTest.java tests/PuppetTest.java 2>&1 | grep -v "^Picked up" || true
 ASAN=$(gcc -print-file-name=libasan.so)
 javac -nowarn -d $O src/pl/flatraster/FramePacer.java tests/FramePacerTest.java 2>&1 | grep -v "^Picked up" || true
 java -cp $O pl.flatraster.FramePacerTest 2>&1 | grep -v "^Picked up"; [ ${PIPESTATUS[0]} -eq 0 ] || exit 1

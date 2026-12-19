@@ -184,9 +184,9 @@ const { chromium } = require('playwright');
     r.sum = await p.textContent('#s_rec');
     await p.click('#g_rec > summary'); await p.click('#g_pup > summary'); await p.click('#g_face > summary'); await p.click('#g_save > summary'); await p.click('#g_snd > summary');
     await p.selectOption('#codec', '6'); await p.waitForTimeout(100);
-    r.puppet = [await shown('pturn'), await shown('palbum'), await shown('kbps'), await shown('h_pup')];
+    r.puppet = [await shown('pturn'), await shown('still'), await shown('kbps'), await shown('h_pup')];
     await p.selectOption('#codec', '2'); await p.waitForTimeout(100);
-    r.av1 = [await shown('pturn'), await shown('palbum'), await shown('kbps'), await shown('h_pup')];
+    r.av1 = [await shown('pturn'), await shown('still'), await shown('kbps'), await shown('h_pup')];
     r.fbox = [await shown('fbox')]; await p.selectOption('#fhold', '1'); r.fbox.push(await shown('fbox'));
     r.sens = [await shown('sens')]; await p.selectOption('#skip', '1'); r.sens.push(await shown('sens'));
     r.st = [await shown('st')]; await p.selectOption('#dn', '0'); r.st.push(await shown('st'), await shown('noise'));
@@ -207,7 +207,7 @@ const { chromium } = require('playwright');
     await p.click('#sdone'); await p.waitForTimeout(400);
     r.buttons = await p.$$eval('.item', it => it.map(d => Array.from(d.querySelectorAll('button')).map(x => x.textContent).join('/')).join(' | '));
     console.log('groups', JSON.stringify(r));
-    const want = { folded: 0, puppet: [true, true, false, false], av1: [false, false, true, true], fbox: [false, true], sens: [false, true], st: [true, false, false],
+    const want = { folded: 0, puppet: [true, false, false, false], av1: [false, true, true, true], fbox: [false, true], sens: [false, true], st: [true, false, false],
       cfg: [2, true, true, false], kept: 'g_rec,g_face,g_pup,g_save,g_snd', chosen: '2 of 5 chosen', q: 'Delete 2 recordings (5.9 kB) forever?', cancelled: 0,
       removed: 'r2.frv,r4.frv', after: '3 recordings, 8.8 kB', whileRec: ['2 of 2 chosen', 1] };
     for (const k in want) if (JSON.stringify(r[k]) !== JSON.stringify(want[k])) errors.push('groups: ' + k + ' is ' + JSON.stringify(r[k]) + ', expected ' + JSON.stringify(want[k]));

@@ -27,9 +27,8 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     private Landmarks.Result last = new Landmarks.Result();
     private int pointsBytes, keyBytes, faceBytes, pictures;
     private boolean faceDue;                                     // a key picture was just sent: its face picture follows the points
-    private final FaceAlbum.Sender album = new FaceAlbum.Sender();
     private byte[] keyGrey; private int keyGw, keyGh; private int[] keyBox;      // the key frame's grey picture and the person's box in it (grey pixels), for the background movement
-    private volatile String keyNote = "no key picture yet", pointsNote = "no frame yet", faceNote = "no face picture yet", albumNote = "album empty";
+    private volatile String keyNote = "no key picture yet", pointsNote = "no frame yet", faceNote = "no face picture yet";
 
     PuppetEncoder(Context ctx, long flat, int w, int h, int keySeconds, PictureEncoder.Sink sink) {
         this.flat = flat; this.w = w; this.h = h; this.sink = sink; this.keyMs = Math.max(1, keySeconds) * 1000L; ink = new Ink(w, h);
@@ -41,7 +40,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     }
 
     @Override public int codec() { return FrvWriter.PUPPET; }
-    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + (inkKeys > 0 ? "lines with " + inkKeys + " keys (" + inkChanges + " as changes), " + inkBytes + " B, " : "") + faceNote + ", " + albumNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
+    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + (inkKeys > 0 ? "lines with " + inkKeys + " keys (" + inkChanges + " as changes), " + inkBytes + " B, " : "") + faceNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
             + (detectN > 0 ? ", points take " + detectSum / detectN + " ms (longest " + detectMax + "), longest gap " + maxGapMs + " ms" : "")
             + (mouthTrack ? ", mouth: " + mouthGiven + " frames, " + mouthFaces + " with a face" + (mouthCount > 0 ? " (" + mouthSum / mouthCount + " ms each, " + mouthSkipped + " left out while busy)" : "") + ", " + mouthSent + " sent, " + mouthBytes + " B"
                + (useShared ? ", using the pictures' face model" + (marks.mouthErr != null ? " (its own failed: " + marks.mouthErr + ")" : " (its own found no face)") : "") + (mouthNote != null ? ", " + mouthNote : "") : "")
@@ -142,12 +141,9 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         synchronized (mouthT) { prevPicMs = timeMs; prevPicR = picR; mouthN = 0; }
         if (faceDue) {
             faceDue = false;
-            byte[] f = fp != null ? album.key(last.rgba, last.ow, last.oh, fp, w, h) : null;
+            byte[] f = fp != null ? FacePicture.make(last.rgba, last.ow, last.oh, fp, w, h) : null;
             if (f != null) { sink.video(FrvWriter.FACE, timeMs, f); faceBytes += f.length; faceNote = "face picture " + f.length + " B"; }
             else faceNote = fp == null ? "no face picture (no face)" : "no face picture";
-        } else if (fp != null && FaceAlbum.record) {                      // the face album (a setting, off by default): a new expression is sent once
-            byte[] e = album.picture(last.rgba, last.ow, last.oh, fp, w, h, timeMs);
-            if (e != null) { sink.video(FrvWriter.FACE, timeMs, e); faceBytes += e.length; albumNote = "album " + album.entries + " faces, " + album.entryBytes + " B"; }
         }
     }
 

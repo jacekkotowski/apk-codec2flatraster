@@ -2,7 +2,7 @@
 
 Android app that records low-frame-rate video made flat on purpose (few solid colours, hard edges) so it needs very few bits, together with a DRED voice track (the neural speech coder in Opus). Built so the same packets can later be sent over a narrow link such as HF radio. Everything is stored in one `.frv` file; the app can also save a normal `.mp4`.
 
-Current version: 0.43.1. New in it (built and tested on a computer; **not run on a phone**): fixes after the owner's first 0.43 recordings. A full picture also when the face comes 1.2 times closer or goes 1.2 times further away (the warp stretched the old head into a pointed top); room lines in dim rooms (the edge thresholds follow the room's contrast) and at large picture sizes (the line map's long side is 160 pixels, not 120); the mouth between pictures falls back to the pictures' own face model when its own fails or finds no face, and the status line says which. 0.43: room lines in Puppet (thin ink lines for the room's shapes, sent once and then only what changed; setting Puppet, "Room lines").
+Current version: 0.44. New in it (built and tested on a computer; **not run on a phone**): a leaner Puppet after a systematic review ([`REVIEW-puppet.md`](REVIEW-puppet.md)): the face album is gone (no gain measured), "Still pictures: skip" no longer touches Puppet (it could freeze the lips), and settings that do nothing in Puppet are hidden when Puppet is chosen. Includes 0.43.1: a full picture when the face comes 1.2 times closer or further; room lines in dim rooms and at large picture sizes; the mouth between pictures falls back to the pictures' face model when its own fails, with the reason in the status line. 0.43: room lines in Puppet.
 
 0.42 brought (built and tested on a computer; **not run on a phone**): **Mouth between pictures** (Puppet, setting on by default): the camera runs at 25 frames a second and the face model alone measures the mouth on the frames between pictures; only what the pictures can't tell is sent (a p, b or m shutting the lips between two pictures), about 15 bytes a second on a talking-head clip, and the player opens and shuts the lips to it, drawing 25 pictures a second. Also: colour areas no longer break up into small patches as time passes without new colours: the filter remembers the cleaned picture, not its raw decisions (small specks 26 to 43% fewer on two real clips; borders follow moving things as before).
 
@@ -14,7 +14,7 @@ Current version: 0.43.1. New in it (built and tested on a computer; **not run on
 
 ## Download
 
-[`dist/FlatRaster-0.43.1.apk`](dist/FlatRaster-0.43.1.apk), signed with the project key, installs over earlier versions.
+[`dist/FlatRaster-0.44.apk`](dist/FlatRaster-0.44.apk), signed with the project key, installs over earlier versions.
 
 ## How it works
 

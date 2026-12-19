@@ -15,14 +15,7 @@ final class PuppetPlayback implements java.io.Closeable {
     /** One recorded picture of a segment (the pictures after one key picture): time, face (30 points) and body (8), in picture pixels, or null; cam: the background's movement {dx, dy, turn, zoom}, the shift in pixels. */
     private static final class Pic { long t; float[] face, body; float[] cam = {0, 0, 0, 1}; MouthTrack.Samples mouth; /* the mouth between the picture before and this one (0.42) */ }
     /** A key picture and the pictures that follow it. ref*: the first face and body points after the key (what the key picture shows). */
-    private static final class Seg { long t; int[] px, keyPx, room; byte[] mask; final List<Pic> pics = new ArrayList<>(); float[] refFace, refBody; int idx, baseEntry = -1; byte[] faceData; }
-    /** The face album (0.32): every face picture and album entry of the file; a frame shows the one nearest to its points. useAlbum false: key faces only (tests, measurements). */
-    private final List<FaceAlbum.Entry> album = new ArrayList<>();
-    static volatile boolean useAlbum = true;
-    private final java.util.LinkedHashMap<Long, int[]> pasted = new java.util.LinkedHashMap<Long, int[]>(32, 0.75f, true) {
-        @Override protected boolean removeEldestEntry(java.util.Map.Entry<Long, int[]> e) { return size() > 24; }
-    };
-
+    private static final class Seg { long t; int[] px, room; byte[] mask; final List<Pic> pics = new ArrayList<>(); float[] refFace, refBody; int idx; byte[] faceData; }
     final int w, h;
     private final List<Seg> segs = new ArrayList<>();
 
@@ -36,28 +29,19 @@ final class PuppetPlayback implements java.io.Closeable {
             for (FrvReader.Packet p : list) {
                 if (p.type == FrvWriter.KEY) {
                     if (!ex.decode(FrvWriter.KEY, p.data, px)) continue;
-                    cur = new Seg(); cur.t = p.timeMs; cur.px = px.clone(); cur.keyPx = px.clone(); cur.idx = segs.size(); segs.add(cur); pd.reset(); ink.key();
+                    cur = new Seg(); cur.t = p.timeMs; cur.px = px.clone(); cur.idx = segs.size(); segs.add(cur); pd.reset(); ink.key();
                 } else if (p.type == FrvWriter.MASK && cur != null && cur.mask == null && cur.pics.isEmpty()) {   // the key's person mask: two layers (0.37)
                     byte[] m = PuppetDraw.decodeMask(p.data, w, h);
-                    if (m != null) { cur.mask = m; cur.room = PuppetDraw.fillBackground(cur.keyPx, m, w, h, PuppetDraw.keyBlock(w)); }
+                    if (m != null) { cur.mask = m; cur.room = PuppetDraw.fillBackground(cur.px, m, w, h, PuppetDraw.keyBlock(w)); }
                 } else if (p.type == FrvWriter.INK) {                              // the background's lines (0.43): decoded in order, drawn into the key and its room
                     byte[] m = ink.decode(p.data);
                     if (m != null && cur != null && cur.t == p.timeMs && cur.mask != null && cur.pics.isEmpty()) {
-                        Ink.draw(cur.px, w, h, m, ink.mw, ink.s, cur.mask); Ink.draw(cur.keyPx, w, h, m, ink.mw, ink.s, cur.mask); Ink.draw(cur.room, w, h, m, ink.mw, ink.s, null);
+                        Ink.draw(cur.px, w, h, m, ink.mw, ink.s, cur.mask); Ink.draw(cur.room, w, h, m, ink.mw, ink.s, null);
                     }
-                } else if (p.type == FrvWriter.FACE && cur != null && cur.refFace != null && p.data.length > 1) {
-                    boolean entry = (p.data[0] & 128) != 0; int ed = p.data[0] & 127;
-                    float[] at = entry ? (cur.pics.isEmpty() ? null : cur.pics.get(cur.pics.size() - 1).face) : cur.refFace;   // an entry follows the points of its own picture
-                    int[] can = FacePicture.decode(p.data, entry ? cur.faceData : null);
-                    if (can == null || at == null) continue;
-                    FaceAlbum.Entry e = new FaceAlbum.Entry(); e.key = cur.idx; e.shape = ed; e.canvas = can; e.cw = FacePicture.cw(ed); e.ch = FacePicture.ch(ed);
-                    e.pc = FacePicture.ed(ed) == FacePicture.ED ? FaceAlbum.canvasPoints(at, ed) : null;   // the album compares faces at one eye distance
-                    if (e.pc != null) { e.d = FaceAlbum.describe(e.pc); album.add(e); }
-                    if (!entry) {                                                 // the key's face picture: into the key picture once; the warp, camera movement and cross-fade carry it
-                        cur.faceData = p.data; cur.baseEntry = e.pc != null ? album.size() - 1 : -1;
-                        double[] m = FacePicture.toCanvas(cur.refFace, ed);
-                        if (m != null) FacePicture.pasteCanvas(cur.px, w, h, m, can, e.cw, e.ch);
-                    }
+                } else if (p.type == FrvWriter.FACE && cur != null && cur.refFace != null && cur.faceData == null && p.data.length > 1 && (p.data[0] & 128) == 0) {
+                    int ed = p.data[0] & 127; int[] can = FacePicture.decode(p.data);     // the key's face picture: into the key picture once; the warp, camera movement and cross-fade carry it
+                    double[] m = can == null ? null : FacePicture.toCanvas(cur.refFace, ed);
+                    if (m != null) { cur.faceData = p.data; FacePicture.pasteCanvas(cur.px, w, h, m, can, FacePicture.cw(ed), FacePicture.ch(ed)); }
                 } else if (p.type == FrvWriter.MOUTH && cur != null && !cur.pics.isEmpty() && cur.pics.get(cur.pics.size() - 1).t == p.timeMs) {
                     cur.pics.get(cur.pics.size() - 1).mouth = MouthTrack.decode(p.data, p.timeMs);   // follows the POINTS packet of its picture
                 } else if (p.type == FrvWriter.POINTS && cur != null) {
@@ -124,17 +108,6 @@ final class PuppetPlayback implements java.io.Closeable {
                 face = MouthTrack.apply(face, MouthTrack.at(ms, a.t, MouthTrack.ratio(a.face), b.t, MouthTrack.ratio(b.face), b.mouth));
         }
         int[] px = s.px; float[] ref = s.refFace;
-        int pick = useAlbum && s.refFace != null && face != null ? FaceAlbum.choose(album, face, s.idx) : -1;
-        if (pick >= 0 && pick != s.baseEntry) {                                // a face from the album is nearer: paste it into the key picture and warp from its points
-            FaceAlbum.Entry e = album.get(pick);
-            double[] m = FacePicture.toCanvas(s.refFace, e.shape);
-            if (m != null) {
-                long id = ((long) s.idx << 20) | pick;
-                int[] pb = pasted.get(id);
-                if (pb == null) { pb = s.keyPx.clone(); FacePicture.pasteCanvas(pb, w, h, m, e.canvas, e.cw, e.ch); pasted.put(id, pb); }
-                px = pb; ref = FacePicture.mapPoints(e.pc, FacePicture.toPicture(m));
-            }
-        }
         int[] base = PuppetDraw.move(px, w, h, cam);                          // the background follows the camera (shift, turn, zoom); the person is moved by the points
         float[] rf = PuppetDraw.movePoints(ref, w, h, cam), rb = PuppetDraw.movePoints(s.refBody, w, h, cam);
         float[] fs = PuppetDraw.lipsStrongerSafe(ref, face, PuppetDraw.lipGain);
