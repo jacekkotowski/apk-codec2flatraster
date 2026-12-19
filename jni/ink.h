@@ -6,7 +6,9 @@
    2 to 136 bytes a key against 60 to 556 for fresh lines). The sender keeps an old line pixel while the new frame still has an edge within 2
    pixels, adds new edge fragments of at least LEN pixels lying more than 2 pixels from the kept lines, and sends whichever is smaller, the
    change or a fresh map (a hand-held camera breaks moved lines up). Edges: grey picture at the map size, bilateral filter (radius 2, colour
-   sigma 40, space sigma 5), Canny 80/160 (Sobel 3 x 3, |gx| + |gy|), nothing within 2 pixels of the person, thinned (Zhang and Suen),
+   sigma 40, space sigma 5), Canny (Sobel 3 x 3, |gx| + |gy|) with the high threshold twice the room's 90th percentile edge strength, held
+   between 40 and 160, the low one half of it (0.43.1: a dim room kept almost no lines at a fixed 80/160; on the measured clips as they are the
+   thresholds stay 80/160 or near, tools/ink/dim.py), nothing within 2 pixels of the person, thinned (Zhang and Suen),
    fragments shorter than LEN pixels dropped. A fresh map over max_bytes drops shorter fragments (LEN doubled) until it fits. */
 #ifndef INK_H
 #define INK_H
@@ -18,8 +20,8 @@
 #include "flatmove.h"
 
 #define INK_LEN 8
-#define INK_LO 80
-#define INK_HI 160
+#define INK_HI 160      /* the high threshold's ceiling (as measured) and its floor; the low threshold is half the high one */
+#define INK_HI_MIN 40
 
 static const uint8_t INK_PAL[6] = {0, 0, 0, 255, 255, 255};
 
@@ -56,8 +58,8 @@ static inline void ink_bilateral(const uint8_t *g, uint8_t *o, int w, int h) {
     }
 }
 
-/* Canny: 1 = edge. scratch: 6*w*h bytes. */
-static inline void ink_canny(const uint8_t *g, uint8_t *e, int w, int h, uint8_t *scratch) {
+/* Canny: 1 = edge. room: w*h, 1 where the thresholds are measured (or NULL for all). scratch: 6*w*h bytes. */
+static inline void ink_canny(const uint8_t *g, uint8_t *e, int w, int h, const uint8_t *room, uint8_t *scratch) {
     size_t n = (size_t)w * h;
     int16_t *gx = (int16_t *)scratch, *gy = gx + n; uint16_t *mag = (uint16_t *)(gy + n);
     for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
@@ -67,15 +69,19 @@ static inline void ink_canny(const uint8_t *g, uint8_t *e, int w, int h, uint8_t
         int sx = (c + 2 * f + r) - (a + 2 * d + p), sy = (p + 2 * q + r) - (a + 2 * b + c);
         size_t i = (size_t)y * w + x; gx[i] = (int16_t)sx; gy[i] = (int16_t)sy; mag[i] = (uint16_t)(abs(sx) + abs(sy));
     }
+    int hist[1021] = {0}, cnt = 0;                                    /* the room's 90th percentile edge strength sets the thresholds */
+    for (size_t i = 0; i < n; i++) if (!room || room[i]) { hist[mag[i] > 1020 ? 1020 : mag[i]]++; cnt++; }
+    int p90 = 0; for (int acc = 0; p90 < 1020 && acc + hist[p90] < cnt * 9 / 10; p90++) acc += hist[p90];
+    int hi = 2 * p90; hi = hi < INK_HI_MIN ? INK_HI_MIN : hi > INK_HI ? INK_HI : hi; int lo = hi / 2;
     memset(e, 0, n);                                                  /* 0 none, 1 weak, 2 strong, after thinning to the ridge */
     const float T1 = 0.41421356f, T2 = 2.41421356f;                   /* tan 22.5 and 67.5 degrees */
     for (int y = 1; y < h - 1; y++) for (int x = 1; x < w - 1; x++) {
-        size_t i = (size_t)y * w + x; int m = mag[i]; if (m <= INK_LO) continue;
+        size_t i = (size_t)y * w + x; int m = mag[i]; if (m <= lo) continue;
         int ax = abs(gx[i]), ay = abs(gy[i]); int keep;
         if (ay < ax * T1) keep = m > mag[i - 1] && m >= mag[i + 1];
         else if (ay > ax * T2) keep = m > mag[i - w] && m >= mag[i + w];
         else { int s = (gx[i] ^ gy[i]) < 0 ? -1 : 1; keep = m > mag[i - w - s] && m > mag[i + w + s]; }
-        if (keep) e[i] = m > INK_HI ? 2 : 1;
+        if (keep) e[i] = m > hi ? 2 : 1;
     }
     int *stack = (int *)malloc(n * sizeof(int)); if (!stack) { memset(e, 0, n); return; }
     int sp = 0;
@@ -147,8 +153,9 @@ static inline void ink_drop_short(uint8_t *e, int w, int h, int len) {
 static inline void ink_edges(const uint8_t *grey, const uint8_t *mask, int w, int h, uint8_t *e, uint8_t *scratch) {
     size_t n = (size_t)w * h; uint8_t *sm = scratch, *pm = scratch + n, *cs = scratch + 2 * n;
     ink_bilateral(grey, sm, w, h);
-    ink_canny(sm, e, w, h, cs);
-    if (mask) { ink_dilate(mask, pm, w, h); for (size_t i = 0; i < n; i++) if (pm[i]) e[i] = 0; }
+    if (mask) { ink_dilate(mask, pm, w, h); for (size_t i = 0; i < n; i++) pm[i] = !pm[i]; }      /* pm: the room */
+    ink_canny(sm, e, w, h, mask ? pm : NULL, cs);
+    if (mask) for (size_t i = 0; i < n; i++) if (!pm[i]) e[i] = 0;
     ink_thin(e, w, h, pm);
 }
 

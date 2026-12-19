@@ -226,6 +226,10 @@ public class PuppetTest {
                 check(p1 != null && p1[0] == 0 && p1.length <= Ink.MAX_BYTES && n1 > 150 && onPerson == 0, "ink: a fresh line map for the first key, " + (p1 == null ? -1 : p1.length) + " B, " + n1 + " line pixels, " + onPerson + " on the person");
                 check(p2 != null && p2[0] == 1 && p2.length * 4 < p1.length && m2 != null && Math.abs(n2 - n1) < n1 / 10 && Math.abs(cx2 / Math.max(1, n2) - cx1 / Math.max(1, n1) - 2) < 0.6,
                       String.format(java.util.Locale.ROOT, "ink: the camera moved 2 pixels: the next key sends only the change, %d B against %d, lines moved %.2f pixels", p2 == null ? -1 : p2.length, p1 == null ? -1 : p1.length, n2 > 0 && n1 > 0 ? cx2 / n2 - cx1 / n1 : 0));
+                byte[] dimScene = scene[0].clone(); for (int i = 0; i < dimScene.length; i++) if ((i & 3) != 3) dimScene[i] = (byte) ((dimScene[i] & 255) * 3 / 10);
+                byte[] pDim = new Ink(w, h).encode(dimScene, ow, oh, inkMask, null, 0); Ink.Reader dr = new Ink.Reader(w, h); dr.key(); byte[] md = dr.decode(pDim); dr.close();
+                int nd = 0; for (int i = 0; md != null && i < md.length; i++) nd += md[i];
+                check(nd > n1 * 2 / 3, "ink: the same room at 30% light keeps its lines (" + nd + " line pixels against " + n1 + ")");
                 Ink.Reader lost = new Ink.Reader(w, h); lost.key(); byte[] noInk = lost.decode(p2); lost.close();
                 check(noInk == null, "ink: a change without the key before it draws no lines (never lines from a wrong base)");
                 int keepLines = PuppetDraw.lines; PuppetDraw.lines = 0; int[][] fr = new int[2][];
@@ -244,7 +248,7 @@ public class PuppetTest {
                 for (int i = 0; i < w * h; i++) if (fr[0][i] != fr[1][i]) { if (inkMask[i] != 0) personHit++; else if ((fr[1][i] & 255) < (fr[0][i] & 255)) darker++; }
                 PuppetDraw.lines = keepLines;
                 check(darker > 150 && personHit == 0, "ink: the player darkens the lines into the room (" + darker + " pixels) and never into the person (" + personHit + ")");
-                check(Ink.scale(160, 120) == 1 && Ink.scale(320, 240) == 2 && Ink.scale(480, 360) == 4, "ink: the line map is at most 160 pixels wide");
+                check(Ink.scale(160, 120) == 1 && Ink.scale(320, 240) == 2 && Ink.scale(480, 360) == 3 && Ink.scale(360, 480) == 3, "ink: the line map's long side is at most 160 pixels");
             }
             check(PuppetDraw.lipGain == 1.3f && PuppetPlayback.calmPoints, "defaults: lip gain 1.3, calm points on");
         }
@@ -461,6 +465,12 @@ public class PuppetTest {
             double s0 = PuppetDraw.stretch(mv, mvd), s1 = PuppetDraw.stretch(mv, yawed);
             check(s0 >= 0 && s0 < 0.01 && s1 > PuppetDraw.STRETCH_KEY, String.format("head stretch: %.3f after a move, turn and scale; %.3f after turning to one side (key at %.2f)", s0, s1, PuppetDraw.STRETCH_KEY));
             check(PuppetDraw.stretch(null, mv) < 0, "head stretch: no face, no measure");
+            {                                                                   // 0.43.1: coming closer or going away makes a key picture too
+                float[] big = mv.clone(), near = mv.clone(); double cx0 = 0, cy0 = 0; for (int i = 0; i < 30; i++) { cx0 += mv[2 * i] / 30; cy0 += mv[2 * i + 1] / 30; }
+                for (int i = 0; i < 30; i++) { big[2 * i] = (float) (cx0 + 1.3 * (mv[2 * i] - cx0)); big[2 * i + 1] = (float) (cy0 + 1.3 * (mv[2 * i + 1] - cy0)); near[2 * i] = (float) (cx0 + 1.1 * (mv[2 * i] - cx0)); near[2 * i + 1] = (float) (cy0 + 1.1 * (mv[2 * i + 1] - cy0)); }
+                check(PuppetDraw.keyNeeded(mv, big) && PuppetDraw.keyNeeded(big, mv) && !PuppetDraw.keyNeeded(mv, near) && !PuppetDraw.keyNeeded(mv, mv) && Math.abs(PuppetDraw.faceScale(mv, big) - 1.3) < 0.01,
+                      String.format(java.util.Locale.ROOT, "face size: 1.3 times larger or smaller makes a key picture, 1.1 does not (measured %.3f)", PuppetDraw.faceScale(mv, big)));
+            }
             // through a file: KEY, MASK, POINTS at 0 and 500 (head 8 pixels to the right); the player of the file without MASK drags the room
             byte[][] fl = new byte[2][];
             for (int withMask = 0; withMask < 2; withMask++) {

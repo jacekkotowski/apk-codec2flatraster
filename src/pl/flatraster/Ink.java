@@ -10,8 +10,9 @@ final class Ink {
     /** Line pixels keep this much of their colour, in 1/256. */
     static final int DARK = 115;
 
-    /** The line map is the picture's size, halved while over 160 pixels (where it was measured). */
-    static int scale(int w, int h) { int s = 1; while (Math.max(w, h) / s > 160) s *= 2; return s; }
+    /** The line map is the picture's size divided by the smallest whole number that brings its long side to 160 pixels or less (where it was
+     *  measured; 0.43 halved, so 360 x 480 got 90 x 120 and lost most lines). */
+    static int scale(int w, int h) { return Math.max(1, (Math.max(w, h) + 159) / 160); }
 
     final int w, h, s, mw, mh;
     private final byte[] prev;

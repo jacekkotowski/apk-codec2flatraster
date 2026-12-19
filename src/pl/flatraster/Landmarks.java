@@ -90,15 +90,28 @@ final class Landmarks implements java.io.Closeable {
         return fr;
     }
     private FaceLandmarker mouthFace; private long mouthTs = -1;
+    /** The first failure of the mouth's own model, or null (0.43.1: on the owner's phone 0.42.1 and 0.43 sent no mouth samples at all, and the
+     *  failure was swallowed). Once set, mouthPointsShared is the way (the status line says so). */
+    volatile String mouthErr;
     /** The face points of a mouth frame, in its pixels, or null. Only on the mouth's thread. */
     float[] mouthPoints(Frame fr) {
-        if (mouthFace == null) mouthFace = FaceLandmarker.createFromOptions(ctx, FaceLandmarker.FaceLandmarkerOptions.builder()
-                .setBaseOptions(BaseOptions.builder().setModelAssetPath("face_landmarker.task").build())
-                .setRunningMode(RunningMode.VIDEO).setNumFaces(1).build());
+        try {
+            if (mouthFace == null) mouthFace = FaceLandmarker.createFromOptions(ctx, FaceLandmarker.FaceLandmarkerOptions.builder()
+                    .setBaseOptions(BaseOptions.builder().setModelAssetPath("face_landmarker.task").build())
+                    .setRunningMode(RunningMode.VIDEO).setNumFaces(1).build());
+            long ts = Math.max(mouthTs + 1, fr.timeMs); mouthTs = ts;
+            return facePoints(mouthFace, fr, ts);
+        } catch (Throwable e) { if (mouthErr == null) mouthErr = String.valueOf(e); return null; }
+    }
+    /** As mouthPoints with the pictures' own face model, on the camera thread (the 0.42 way, which worked on the owner's phone). */
+    float[] mouthPointsShared(Frame fr) {
+        long ts = Math.max(lastTs + 1, fr.timeMs); lastTs = ts;
+        return facePoints(face, fr, ts);
+    }
+    private static float[] facePoints(FaceLandmarker m, Frame fr, long ts) {
         ByteBuffer bb = ByteBuffer.allocateDirect(fr.rgba.length); bb.put(fr.rgba); bb.rewind();
         MPImage mp = new ByteBufferImageBuilder(bb, fr.w, fr.h, MPImage.IMAGE_FORMAT_RGBA).build();
-        long ts = Math.max(mouthTs + 1, fr.timeMs); mouthTs = ts;
-        FaceLandmarkerResult res = mouthFace.detectForVideo(mp, ts);
+        FaceLandmarkerResult res = m.detectForVideo(mp, ts);
         if (res.faceLandmarks().isEmpty()) return null;
         List<NormalizedLandmark> l = res.faceLandmarks().get(0);
         float[] f = new float[FACE_IDX.length * 2];

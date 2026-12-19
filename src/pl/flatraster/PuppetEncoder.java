@@ -43,11 +43,12 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     @Override public int codec() { return FrvWriter.PUPPET; }
     @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + (inkKeys > 0 ? "lines with " + inkKeys + " keys (" + inkChanges + " as changes), " + inkBytes + " B, " : "") + faceNote + ", " + albumNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
             + (detectN > 0 ? ", points take " + detectSum / detectN + " ms (longest " + detectMax + "), longest gap " + maxGapMs + " ms" : "")
-            + (mouthCount > 0 ? ", mouth " + mouthCount + " samples (" + mouthSum / mouthCount + " ms each, " + mouthSkipped + " frames left out while busy), " + mouthSent + " sent, " + mouthBytes + " B" : mouthTrack ? ", no mouth samples between pictures" : "")
+            + (mouthTrack ? ", mouth: " + mouthGiven + " frames, " + mouthFaces + " with a face" + (mouthCount > 0 ? " (" + mouthSum / mouthCount + " ms each, " + mouthSkipped + " left out while busy)" : "") + ", " + mouthSent + " sent, " + mouthBytes + " B"
+               + (useShared ? ", using the pictures' face model" + (marks.mouthErr != null ? " (its own failed: " + marks.mouthErr + ")" : " (its own found no face)") : "") + (mouthNote != null ? ", " + mouthNote : "") : "")
             + ", camera delay " + CameraSource.lastLagMs + " ms" + (AudioCapture.micShiftMs != Long.MIN_VALUE ? ", microphone stamp " + AudioCapture.micShiftMs + " ms" : ", no microphone stamp"); }
 
     @Override public void cameraFrame(Image img, int rotation, boolean mirror, long timeMs) {
-        turnDue = turnKeys && lastKeyMs >= 0 && timeMs - lastKeyMs >= Math.max(TURN_GAP_MS, keyMs / 4) && PuppetDraw.stretch(inPixels(keyFace), inPixels(last.face)) > PuppetDraw.STRETCH_KEY;
+        turnDue = turnKeys && lastKeyMs >= 0 && timeMs - lastKeyMs >= Math.max(TURN_GAP_MS, keyMs / 4) && PuppetDraw.keyNeeded(inPixels(keyFace), inPixels(last.face));
         boolean keyDue = forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue;      // the person mask is only needed for a key picture
         long d0 = System.nanoTime();
         try { last = marks.detect(img, rotation, mirror, timeMs, keyDue); pointsNote = "points ok"; }
@@ -73,27 +74,33 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     private final java.util.concurrent.ExecutorService mouthThread = java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "mouth"));
     private final java.util.concurrent.atomic.AtomicBoolean mouthBusy = new java.util.concurrent.atomic.AtomicBoolean();
     private Landmarks.Frame mouthBuf; private long mouthSkipped;
+    private long mouthGiven, mouthFaces; private volatile boolean useShared;
     void mouthFrame(Image img, int rotation, boolean mirror, long timeMs) {
         if (!mouthTrack || prevPicMs < 0 || timeMs <= prevPicMs || timeMs - lastMouthMs < 30) return;
+        if (!useShared && (marks.mouthErr != null || (mouthGiven >= 20 && mouthFaces == 0 && last.face != null))) useShared = true;
+        boolean shared = useShared;                                       // the mouth's own model failed or finds no face on this phone: the 0.42 way, at most every 100 ms
+        if (shared && timeMs - lastMouthMs < 100) return;
         if (!mouthBusy.compareAndSet(false, true)) { mouthSkipped++; return; }
         lastMouthMs = timeMs;
         final Landmarks.Frame fr;
-        try { fr = mouthBuf = marks.mouthFrame(img, rotation, mirror, timeMs, mouthBuf); } catch (Throwable e) { mouthBusy.set(false); return; }
-        try {
-            mouthThread.execute(() -> {
-                try {
-                    long d0 = System.nanoTime();
-                    float[] f;
-                    try { f = marks.mouthPoints(fr); } catch (Throwable e) { f = null; }
-                    float r = MouthTrack.ratio(f);
-                    synchronized (mouthT) {
-                        mouthSum += (System.nanoTime() - d0) / 1_000_000; mouthCount++;
-                        if (!Float.isNaN(r) && fr.timeMs > prevPicMs && mouthN < mouthT.length) { mouthT[mouthN] = fr.timeMs; mouthR[mouthN++] = r; }   // a sample older than the last picture is too late
-                    }
-                } finally { mouthBusy.set(false); }
-            });
-        } catch (java.util.concurrent.RejectedExecutionException e) { mouthBusy.set(false); }
+        try { fr = mouthBuf = marks.mouthFrame(img, rotation, mirror, timeMs, mouthBuf); } catch (Throwable e) { mouthBusy.set(false); if (mouthNote == null) mouthNote = "mouth frame failed: " + e; return; }
+        mouthGiven++;
+        Runnable job = () -> {
+            try {
+                long d0 = System.nanoTime();
+                float[] f;
+                try { f = shared ? marks.mouthPointsShared(fr) : marks.mouthPoints(fr); } catch (Throwable e) { f = null; if (mouthNote == null) mouthNote = "mouth failed: " + e; }
+                float r = MouthTrack.ratio(f);
+                synchronized (mouthT) {
+                    mouthSum += (System.nanoTime() - d0) / 1_000_000; mouthCount++; if (f != null) mouthFaces++;
+                    if (!Float.isNaN(r) && fr.timeMs > prevPicMs && mouthN < mouthT.length) { mouthT[mouthN] = fr.timeMs; mouthR[mouthN++] = r; }   // a sample older than the last picture is too late
+                }
+            } finally { mouthBusy.set(false); }
+        };
+        if (shared) { job.run(); return; }
+        try { mouthThread.execute(job); } catch (java.util.concurrent.RejectedExecutionException e) { mouthBusy.set(false); }
     }
+    private volatile String mouthNote;
 
     @Override public void encode(byte[] i420, long timeMs) throws java.io.IOException {
         if (forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue) {

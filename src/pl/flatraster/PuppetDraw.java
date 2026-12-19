@@ -241,6 +241,25 @@ final class PuppetDraw {
     /** Above this stretch the recorder sends a new key picture (PuppetEncoder.turnKeys; tools/layer/keys.py: 0.10, at least 2 s apart, was best). */
     static final double STRETCH_KEY = 0.10;
 
+    /** A key picture also when the face has grown or shrunk by more than this factor against the key's (0.43.1): the owner came 1.5 times closer
+     *  and the warp kept stretching the old head for 3.5 s into a pointed top; stretch() leaves the size out. */
+    static final double SCALE_KEY = 1.2;
+    /** How much larger the face is in cur than in ref (the skull points' best fit of size and turn), or -1. */
+    static double faceScale(float[] ref, float[] cur) {
+        if (ref == null || cur == null || ref.length < 44 || cur.length != ref.length) return -1;
+        int n = SKULL.length; double ax = 0, ay = 0, bx = 0, by = 0;
+        for (int i : SKULL) { ax += ref[2 * i]; ay += ref[2 * i + 1]; bx += cur[2 * i]; by += cur[2 * i + 1]; }
+        ax /= n; ay /= n; bx /= n; by /= n;
+        double sr = 0, si = 0, aa = 0;
+        for (int i : SKULL) { double px = ref[2 * i] - ax, py = ref[2 * i + 1] - ay, qx = cur[2 * i] - bx, qy = cur[2 * i + 1] - by; sr += px * qx + py * qy; si += px * qy - py * qx; aa += px * px + py * py; }
+        return aa < 1e-9 ? -1 : Math.hypot(sr, si) / aa;
+    }
+    /** Whether the face in cur has turned, bent or changed size too far from the key's ref for the warp: time for a key picture. */
+    static boolean keyNeeded(float[] ref, float[] cur) {
+        double sc = faceScale(ref, cur);
+        return stretch(ref, cur) > STRETCH_KEY || (sc > 0 && (sc > SCALE_KEY || sc < 1 / SCALE_KEY));
+    }
+
     static double stretch(float[] ref, float[] cur) {
         if (ref == null || cur == null || ref.length < 44 || cur.length != ref.length) return -1;
         int n = SKULL.length; double ax = 0, ay = 0, bx = 0, by = 0;
