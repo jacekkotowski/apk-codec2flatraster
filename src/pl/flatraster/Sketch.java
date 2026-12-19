@@ -7,7 +7,7 @@ package pl.flatraster;
  *  sender, so a Sketch recording sends the key as coarse colour squares only and no face picture (PuppetEncoder.sketch).
  *  Looked at first on the owner's recordings (tools/sketch, PLAN.md "Sketch: a look first"): "They read as me". Pure Java, so it runs in tests. */
 final class Sketch {
-    static final int PAPER = 0xf3ede0, INK = 0x2a2520, CELLS = 16, COLOURS = 6, MAX_PIXELS = 300_000;
+    static final int PAPER = 0xf3ede0, INK = 0x2a2520, CELLS = 16, MAX_PIXELS = 300_000;
 
     /** What one key picture gives: the room's and the person's washes (w x h, rgb), the person's soft outline weight (null without a mask),
      *  and the face points the key shows. */
@@ -22,10 +22,11 @@ final class Sketch {
      *  weight (alpha, 0 to 255, softened over about w/120) and outline (line: ink where the weight crosses one half) are made here once. */
     static Key key(int[] px, byte[] mask, int w, int h, float[] ref, byte[] ink, int inkMw, int inkS) {
         Key k = new Key(); k.ref = ref;
-        k.room = wash(px, mask, false, w, h);
-        if (ink != null) inkLines(k.room, w, h, ink, inkMw, inkS, mask);
+        float[] lw = ink != null ? lineWeight(ink, inkMw, inkS, w, h) : null;     // the room's object edges: the colour stops there
+        k.room = wash(px, mask, false, w, h, lw);
+        if (lw != null) inkLines(k.room, w, h, lw, mask);
         if (mask != null) {
-            k.person = wash(px, mask, true, w, h);
+            k.person = wash(px, mask, true, w, h, null);
             float[] f = new float[w * h]; for (int i = 0; i < f.length; i++) f[i] = mask[i] != 0 ? 1 : 0;
             box(f, w, h, 1, Math.max(1, w / 120));
             k.alpha = new byte[w * h]; k.line = new byte[w * h];
@@ -39,27 +40,35 @@ final class Sketch {
         return k;
     }
 
-    /** The room's lines as ink on its wash: the line map read in between its cells (smooth, not in blocks), darker where it is surely a line. */
-    static void inkLines(int[] px, int w, int h, byte[] map, int mw, int s, byte[] mask) {
-        int mh = map.length / mw;
+    /** The line map read in between its cells (smooth, not in blocks): 0 to 1, 1 where it is surely a line. */
+    static float[] lineWeight(byte[] map, int mw, int s, int w, int h) {
+        int mh = map.length / mw; float[] o = new float[w * h];
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
-            int i = y * w + x;
-            if (mask != null && mask[i] != 0) continue;
             float fx = Math.max(0, Math.min(mw - 1.001f, (x + 0.5f) / s - 0.5f)), fy = Math.max(0, Math.min(mh - 1.001f, (y + 0.5f) / s - 0.5f));
             int x0 = (int) fx, y0 = (int) fy, j = y0 * mw + x0; float ax = fx - x0, ay = fy - y0;
             float v = (1 - ay) * ((1 - ax) * (map[j] != 0 ? 1 : 0) + ax * (map[j + 1] != 0 ? 1 : 0)) + ay * ((1 - ax) * (map[j + mw] != 0 ? 1 : 0) + ax * (map[j + mw + 1] != 0 ? 1 : 0));
-            int a = Math.round(Math.max(0, Math.min(1, (v - 0.2f) / 0.45f)) * 0.8f * 255);
+            o[y * w + x] = Math.max(0, Math.min(1, (v - 0.2f) / 0.45f));
+        }
+        return o;
+    }
+
+    /** The room's lines as ink on its wash. */
+    static void inkLines(int[] px, int w, int h, float[] lw, byte[] mask) {
+        for (int i = 0; i < px.length; i++) {
+            if (mask != null && mask[i] != 0) continue;
+            int a = Math.round(lw[i] * 0.8f * 255);
             if (a > 0) px[i] = mix2(px[i], 0xff000000 | INK, a);
         }
     }
 
     // ---- washes ---------------------------------------------------------------------------------------------------------------------------
 
-    /** The mean colour of cells about w/CELLS wide over the person's pixels (or the room's), COLOURS colours chosen among the cells, enlarged
-     *  smoothly and put back to those colours (flat areas), softened so they bleed, a little more colourful, lightened towards the paper, and
-     *  a little darker where two colours meet (the pigment at a wash's edge). */
+    /** Watercolour (0.46.2, the owner: "you detect edges of objects, not between colour gradients; you blur within"): the mean colour of
+     *  cells about w/CELLS wide over the person's pixels (or the room's), enlarged smoothly, a little more colourful, then blurred widely but
+     *  stopped at the objects' edges (edge: 0 to 1, may be null), so each object keeps its own colour and the edges stay sharp; the pigment
+     *  pools a little along the edges, blooms unevenly and takes light from the paper. */
     static volatile int plain;   // tools only (tools/sketch PLAIN=1 or 2), for comparison: 1 blurred colour; 2 the owner's layer recipe (blurred colour, tones to 5 levels, multiplied over paper at 55%)
-    static int[] wash(int[] px, byte[] mask, boolean personSide, int w, int h) {
+    static int[] wash(int[] px, byte[] mask, boolean personSide, int w, int h, float[] edge) {
         int c = Math.max(4, w / CELLS), gw = (w + c - 1) / c, gh = (h + c - 1) / c, n = gw * gh;
         float[] g = new float[n * 3]; int[] cnt = new int[n];
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
@@ -102,38 +111,35 @@ final class Sketch {
             }
             return o;
         }
-        float[][] cen = centres(g, n, personSide ? 4 : COLOURS);                     // skin in few patches, the room in more
-        byte[] lab = new byte[w * h];                                              // each pixel: the nearest of the colours, between cell centres
+        float[] col = new float[w * h * 3];
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
             float fx = Math.max(0, Math.min(gw - 1.001f, (x + 0.5f) / c - 0.5f)), fy = Math.max(0, Math.min(gh - 1.001f, (y + 0.5f) / c - 0.5f));
             int x0 = (int) fx, y0 = (int) fy, x1 = Math.min(gw - 1, x0 + 1), y1 = Math.min(gh - 1, y0 + 1); float ax = fx - x0, ay = fy - y0;
             float[] v = new float[3];
             for (int k = 0; k < 3; k++) v[k] = (1 - ay) * ((1 - ax) * g[3 * (y0 * gw + x0) + k] + ax * g[3 * (y0 * gw + x1) + k]) + ay * ((1 - ax) * g[3 * (y1 * gw + x0) + k] + ax * g[3 * (y1 * gw + x1) + k]);
-            int best = 0; float bd = Float.MAX_VALUE;
-            for (int t = 0; t < cen.length; t++) { float d = 0; for (int k = 0; k < 3; k++) d += (v[k] - cen[t][k]) * (v[k] - cen[t][k]); if (d < bd) { bd = d; best = t; } }
-            lab[y * w + x] = (byte) best;
+            float grey = (v[0] + v[1] + v[2]) / 3; int i = 3 * (y * w + x);
+            for (int k = 0; k < 3; k++) col[i + k] = Math.max(0, Math.min(255, grey + 1.25f * (v[k] - grey)));
         }
-        // distance to the patch's edge (city blocks, two passes): the pigment pools at a wash's rim
-        int far = Math.max(2, c / 3); int[] dist = new int[w * h];
-        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
-            int i = y * w + x, l = lab[i];
-            boolean edge = (x > 0 && lab[i - 1] != l) || (x < w - 1 && lab[i + 1] != l) || (y > 0 && lab[i - w] != l) || (y < h - 1 && lab[i + w] != l);
-            dist[i] = edge ? 0 : far;
+        for (int it = 0; it < 3; it++) {                                           // edge-stopped blur (recursive, rows then columns, both ways), wide to narrow
+            float a = (float) Math.exp(-Math.sqrt(2) / (2f * c / (1 << it)));
+            for (int pass = 0; pass < 2; pass++) {
+                int n1 = pass == 0 ? h : w, n2 = pass == 0 ? w : h, s1 = pass == 0 ? w : 1, s2 = pass == 0 ? 1 : w;
+                for (int r = 0; r < n1; r++) for (int dir = 0; dir < 2; dir++)
+                    for (int q = 1; q < n2; q++) {
+                        int qq = dir == 0 ? q : n2 - 1 - q, i = r * s1 + qq * s2, j = dir == 0 ? i - s2 : i + s2;
+                        float t = edge != null ? a * (1 - Math.max(edge[i], edge[j])) : a;
+                        for (int k = 0; k < 3; k++) col[3 * i + k] += t * (col[3 * j + k] - col[3 * i + k]);
+                    }
+            }
         }
-        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { int i = y * w + x; if (x > 0) dist[i] = Math.min(dist[i], dist[i - 1] + 1); if (y > 0) dist[i] = Math.min(dist[i], dist[i - w] + 1); }
-        for (int y = h - 1; y >= 0; y--) for (int x = w - 1; x >= 0; x--) { int i = y * w + x; if (x < w - 1) dist[i] = Math.min(dist[i], dist[i + 1] + 1); if (y < h - 1) dist[i] = Math.min(dist[i], dist[i + w] + 1); }
-        float[] col = new float[w * h * 3];
-        for (int i = 0; i < w * h; i++) {
-            float[] q = cen[lab[i]]; float grey = (q[0] + q[1] + q[2]) / 3;
-            for (int k = 0; k < 3; k++) col[3 * i + k] = Math.max(0, Math.min(255, grey + 1.3f * (q[k] - grey)));
-        }
-        box(col, w, h, 3, Math.max(1, c / 8));                                    // only the patch edges are softened (wet on dry)
+        float[] pool = null;
+        if (edge != null) { pool = edge.clone(); box(pool, w, h, 1, Math.max(1, c / 6)); }
         int bloom = Math.max(4, w / 6);                                            // uneven pigment: soft blooms about w/6 across
         int[] o = new int[w * h];
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
             int i = y * w + x;
             float dens = 0.62f + 0.22f * noise(x / (float) bloom, y / (float) bloom, personSide ? 11 : 5);
-            dens *= 1 + 0.16f * Math.max(0, 1 - dist[i] / (float) far);           // darker at the rim
+            if (pool != null) dens *= 1 + 0.2f * Math.min(1, 3 * pool[i]);       // darker along the edges
             float grain = hash(x, y, 3) * 2 - 1;
             int v = 0;
             for (int k = 0; k < 3; k++) {
@@ -155,23 +161,6 @@ final class Sketch {
     }
 
     private static float hash(int x, int y, int seed) { int q = x * 374761393 + y * 668265263 + seed * 1442695041; q = (q ^ (q >>> 13)) * 1274126177; return ((q ^ (q >>> 16)) & 0xffff) / 65535f; }
-
-    /** up to want centres of the cells' colours (k-means, spread start, fixed seed). */
-    private static float[][] centres(float[] g, int n, int want) {
-        int k = Math.min(want, n); float[][] cen = new float[k][];
-        java.util.Random rnd = new java.util.Random(7);
-        for (int t = 0; t < k; t++) { int j = rnd.nextInt(n); cen[t] = new float[]{g[3 * j], g[3 * j + 1], g[3 * j + 2]}; }
-        for (int it = 0; it < 10; it++) {
-            float[][] s = new float[k][3]; int[] m = new int[k];
-            for (int j = 0; j < n; j++) {
-                int b = 0; float bd = Float.MAX_VALUE;
-                for (int t = 0; t < k; t++) { float d = 0; for (int q = 0; q < 3; q++) { float e = g[3 * j + q] - cen[t][q]; d += e * e; } if (d < bd) { bd = d; b = t; } }
-                m[b]++; for (int q = 0; q < 3; q++) s[b][q] += g[3 * j + q];
-            }
-            for (int t = 0; t < k; t++) if (m[t] > 0) for (int q = 0; q < 3; q++) cen[t][q] = s[t][q] / m[t];
-        }
-        return cen;
-    }
 
     /** Box blur of radius r in place, ch channels interleaved, by running sums (cost independent of r). */
     static void box(float[] f, int w, int h, int ch, int r) {
