@@ -7,3 +7,4 @@ JH=$(dirname $(dirname $(readlink -f $(which javac))))
 gcc -O2 -fPIC -shared -I$JH/include -I$JH/include/linux -o $O/cls/libflat.so $R/jni/{flatjni,exactjni,pointsjni,flat,flatcode,motion,smooth}.c -lm
 javac -nowarn -d $O/cls $R/src/pl/flatraster/{Exact,FrvWriter,Flat}.java InkBytes.java 2>&1 | grep -v "^Picked up" || true
 python3 -I ink.py "$(pwd)/$O" 2>&1 | grep -v -E "^(W0000|I0000|INFO|WARNING)" 
+python3 -I ink2.py "$(pwd)/$O" 2>&1 | grep -v -E "^(W0000|I0000|INFO|WARNING)"

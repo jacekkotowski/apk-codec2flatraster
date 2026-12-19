@@ -142,7 +142,7 @@ def sizes(maps, work):
     f = os.path.join(O, 'maps.bin')
     with open(f, 'wb') as fh:
         for m in maps:
-            fh.write(np.array([m.shape[1], m.shape[0]], '<u2').tobytes()); fh.write(m.astype(np.uint8).tobytes())
+            fh.write(np.array([m.shape[1], m.shape[0]], '<u2').tobytes()); fh.write(b'\0'); fh.write(m.astype(np.uint8).tobytes())
     r = subprocess.run(['java', '-Djava.library.path=' + os.path.join(work, 'cls'), '-cp', os.path.join(work, 'cls'), 'pl.flatraster.InkBytes', f],
                        capture_output=True, text=True, check=True)
     return [int(v) for v in r.stdout.split()]
