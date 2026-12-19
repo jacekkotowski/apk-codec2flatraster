@@ -1,5 +1,7 @@
 # Puppet: systematic review (2026-12-19, at 0.44)
 
+**Added at 0.46:** back to the first idea, ink and watercolour. The owner, shown sketches drawn from their own recordings with nothing new sent: "They read as me." Sketch is now Puppet's default: the player draws, it does not warp; the sender drops the key's detail and the face picture. Measured bytes with the voice: 3.1 to 4.4 kbit/s against 7.0 to 10.5 on the same five recordings; of the picture's 2.3 to 3.2 kbit/s the face points are now about half, so M2 (points) is the next lever, then the outline at a lower resolution.
+
 **Added at 0.45:** the key picture sent the head at full detail and the face picture was then pasted over it, so at 360 x 480 about a third of every key was sent twice. 0.45 leaves out what the face picture covers (measured on the owner's recordings: keys 29 to 34% smaller at 360 x 480, 27% at 160 x 120; `tools/body/`). Coding the body coarser on its own saves only 15 to 30% even at its most extreme, and failed the rule set beforehand (PLAN.md).
 
 The owner's goals: low bit rate (short wave later), not too spooky, a recognisable face, a speaking face, recognisable shapes, variable

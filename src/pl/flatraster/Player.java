@@ -117,7 +117,7 @@ final class Player {
     /** Shows the Puppet picture for this moment and returns when the next one is due (12 a second). */
     private long puppetTick(PuppetPlayback pb, View view, FrvReader r, long nowMs) {
         int[] f = pb.frameAt(heardMs(nowMs));
-        if (f != null) view.picture(f, r.width, r.height, 0);
+        if (f != null) view.picture(f, pb.outW, pb.outH, pb.outW != r.width ? -1 : 0);
         return nowMs + 1000 / PuppetPlayback.FPS;
     }
 

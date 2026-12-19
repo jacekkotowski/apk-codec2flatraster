@@ -13,8 +13,8 @@ public class BodyRun {
         int w = r.width, h = r.height, B = PuppetDraw.keyBlock(w);
         List<FrvReader.Packet> list = new ArrayList<>(r.packets);
         list.sort((x, y) -> Long.compare(x.timeMs, y.timeMs));
-        String[] names = {"a as now", "b squares " + Math.max(2, B / 3), "c rounded r2", "d rounded r3", "e squares " + B, "f one colour", "g head+body sq " + Math.max(2, B / 3), "h person one colour", "i 0.45: face area coarse " + B};
-        long[] tot = new long[9]; int keys = 0; double personSh = 0, headSh = 0;
+        String[] names = {"a as now", "b squares " + Math.max(2, B / 3), "c rounded r2", "d rounded r3", "e squares " + B, "f one colour", "g head+body sq " + Math.max(2, B / 3), "h person one colour", "i 0.45: face area coarse " + B, "j sketch: person squares " + B};
+        long[] tot = new long[10]; int keys = 0; double personSh = 0, headSh = 0;
         Points pd = new Points(PuppetDraw.SIZES);
         int[] px = new int[w * h]; byte[] mask = null; boolean want = false; long sum0 = 0; FrvReader.Packet pend = null; int[] cover = null; int coverEd = 0;
         try (Exact ex = new Exact(w, h)) {
@@ -53,7 +53,7 @@ public class BodyRun {
                 byte[] fl = new byte[w * h]; { int[] wt = new int[w * h]; int[] cn = cover.clone(); for (int i = 0; i < cn.length; i++) if (cn[i] != FacePicture.OUTSIDE) cn[i] = 0xffffffff;
                     double[] m = FacePicture.toCanvas(f, coverEd); FacePicture.pasteCanvas(wt, w, h, m, cn, FacePicture.cw(coverEd), FacePicture.ch(coverEd));
                     for (int i = 0; i < fl.length; i++) fl[i] = (byte) (mask[i] == 0 ? 0 : (wt[i] & 255) >= 250 ? 2 : 1); }
-                for (int v = 0; v < 9; v++) {
+                for (int v = 0; v < 10; v++) {
                     byte[] l = lab.clone();
                     if (v == 1) squares(l, lev, w, h, Math.max(2, B / 3), k);
                     if (v == 4) squares(l, lev, w, h, B, k);
@@ -61,6 +61,7 @@ public class BodyRun {
                     if (v == 6) squares(l, all, w, h, Math.max(2, B / 3), k);
                     if (v == 7) squares(l, all, w, h, Math.max(w, h), k);
                     if (v == 8) { byte[] two = new byte[w * h]; for (int i = 0; i < two.length; i++) two[i] = (byte) (fl[i] == 2 ? 1 : 0); squares(l, two, w, h, B, k); }
+                    if (v == 9) squares(l, all, w, h, B, k);
                     if (v == 2 || v == 3) for (int pass = 0; pass < 2; pass++) rounded(l, lev, w, h, v == 2 ? 2 : 3, k);
                     byte[] c = Exact.encodeMap(l, pal, k, w, h);
                     tot[v] += c.length;
@@ -70,7 +71,7 @@ public class BodyRun {
         } finally { pd.close(); }
         System.out.printf(Locale.ROOT, "%s: %dx%d, %d keys (file's keys %d B, re-coded as now %d B); person %.0f%% of the picture, head %.0f%%%n",
                 new File(a[0]).getName(), w, h, keys, sum0, tot[0], 100 * personSh / keys, 100 * headSh / keys);
-        for (int v = 0; v < 9; v++) System.out.printf(Locale.ROOT, "  %-14s %6d B per key  %+5.0f%%%n", names[v], tot[v] / Math.max(1, keys), 100.0 * (tot[v] - tot[0]) / tot[0]);
+        for (int v = 0; v < 10; v++) System.out.printf(Locale.ROOT, "  %-14s %6d B per key  %+5.0f%%%n", names[v], tot[v] / Math.max(1, keys), 100.0 * (tot[v] - tot[0]) / tot[0]);
     }
 
     /** Body pixels (lev 1) take the most common body colour of their s x s square. */

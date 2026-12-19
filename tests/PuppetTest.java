@@ -36,6 +36,7 @@ public class PuppetTest {
 
     public static void main(String[] a) throws Exception {
         final int w = 160, h = 120, n = 60;
+        PuppetPlayback.sketch = false;                                  // the playback checks below are of the photo look; Sketch has its own
         long flat = Flat.create(w, h, 8);
         byte[] i420 = new byte[w * h * 3 / 2]; int[] argb = new int[w * h];
         ByteArrayOutputStream bo = new ByteArrayOutputStream();
@@ -196,6 +197,9 @@ public class PuppetTest {
                 PuppetPlayback mp = new PuppetPlayback(new FrvReader(sb.toByteArray()));
                 int[] withM = mp.frameAt(183), atStart = mp.frameAt(0); PuppetPlayback.useMouth = false; int[] noM = mp.frameAt(183); PuppetPlayback.useMouth = true;
                 int moved = 0; for (int i = 0; i < withM.length; i++) if (withM[i] != noM[i]) moved++;
+                PuppetPlayback.sketch = true; int[] skA = mp.frameAt(183); PuppetPlayback.useMouth = false; int[] skB = mp.frameAt(183); PuppetPlayback.useMouth = true; int skW = mp.outW, skH = mp.outH; PuppetPlayback.sketch = false;
+                int skD = 0; for (int i = 0; i < skA.length; i++) if (skA[i] != skB[i]) skD++;
+                check(skA.length == skW * skH && skW == Sketch.outW(w, h) && skH == Sketch.outH(w, h) && skD > 10, "sketch through a file: the player draws " + skW + " x " + skH + " and says so; the lips follow the MOUTH packet (" + skD + " pixels)");
                 check(moved > 10 && java.util.Arrays.equals(noM, atStart), "mouth: the player shuts the lips between the pictures from the MOUTH packet (" + moved + " pixels differ; without it the picture stays as at the first picture)");
                 PuppetDraw.lines = keepLines; mp.close();
             }
@@ -357,6 +361,30 @@ public class PuppetTest {
                 int[] fpc = blue.clone(); FacePicture.pasteCanvas(fpc, w, h, fcut.m, FacePicture.decode(fcut.packet), fcut.cw, fcut.ch); int aboveP = 0;
                 for (int yy = 0; yy < 58; yy++) for (int xx = 0; xx < w; xx++) if (fpc[yy * w + xx] != blue[yy * w + xx]) aboveP++;
                 check(aboveP == 0, "face picture: nothing is pasted outside the person mask (" + aboveP + " pixels above it)");
+            }
+            {   // Sketch (0.46): ink and watercolour drawn from the points, the outline and two washes
+                int[] kp = new int[w * h]; byte[] pm = new byte[w * h];
+                for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) {
+                    boolean in = (xx - 80) * (xx - 80) / 900.0 + (yy - 75) * (yy - 75) / 2025.0 < 1;    // the person: an ellipse, edge at x 50 on row 75
+                    pm[yy * w + xx] = (byte) (in ? 1 : 0); kp[yy * w + xx] = in ? 0xffd8a888 : 0xff5070b0;
+                }
+                float[] sf0 = realFace(80, 70); float S = Sketch.scale(w, h); int W = Sketch.outW(w, h), H = Sketch.outH(w, h);
+                Sketch.Key sk = Sketch.key(kp, pm, w, h, sf0, null, 0, 0);
+                int[] fr = Sketch.frame(sk, sf0, null, w, h);
+                java.util.function.BiFunction<Double, Double, Integer> at = (qx, qy) -> fr[(int) Math.round((qy + 0.5) * S - 0.5) * W + (int) Math.round((qx + 0.5) * S - 0.5)];
+                check(fr.length == W * H && W > w, "sketch: drawn at " + W + " x " + H + " for a " + w + " x " + h + " picture");
+                int pupil = luma(at.apply(70.0, 62.0)), skin = luma(at.apply(68.0, 73.0)), mouth = luma(at.apply(80.0, 10.5 + 70));
+                check(pupil < 90 && mouth < 90 && skin > 140, "sketch: a pupil (" + pupil + ") and the open mouth (" + mouth + ") in ink on the skin's wash (" + skin + ")");
+                float[] shut = sf0.clone(); for (int i : new int[]{15, 28, 29}) shut[2 * i + 1] = sf0[2 * 14 + 1];
+                int shutMouth = luma(Sketch.frame(sk, shut, null, w, h)[(int) Math.round((80.5 + 0.5) * S - 0.5) * W + (int) Math.round((80 + 0.5) * S - 0.5)]);
+                check(shutMouth > 120, "sketch: a shut mouth is a line, not filled (" + shutMouth + " just below it)");
+                int edge = 255; for (double xx = 44; xx <= 56; xx += 0.25) edge = Math.min(edge, luma(at.apply(xx, 75.0)));
+                int room = at.apply(5.0, 5.0);
+                check(edge < 120 && (room & 255) > (room >> 16 & 255), "sketch: the outline is inked (" + edge + ") and the room keeps its own colour (blue " + (room & 255) + " over red " + (room >> 16 & 255) + ")");
+                int[] smv = Sketch.frame(sk, realFace(90, 70), null, w, h);
+                int mp = luma(smv[(int) Math.round((62 + 0.5) * S - 0.5) * W + (int) Math.round((80 + 0.5) * S - 0.5)]);
+                int me = 255; for (double xx = 54; xx <= 66; xx += 0.25) me = Math.min(me, luma(smv[(int) Math.round((75 + 0.5) * S - 0.5) * W + (int) Math.round((xx + 0.5) * S - 0.5)]));
+                check(mp < 90 && me < 120, "sketch: when the face moves 10 pixels the pupil (" + mp + ") and the outline (" + me + ") move with it");
             }
             int[] bt = blue.clone(), bOld = blue.clone(); FacePicture.paste(bt, w, h, fc, fp); FacePicture.paste(bOld, w, h, fc, old);
             int tallTop = -1, oldTop = -1;                                // how far up each reaches: brows at 57, the eyes at 62

@@ -305,7 +305,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
      *  otherwise as it is, with hard pixel edges. tol: 0 for the filter's own picture, about 40 for one decoded from video,
      *  where a flat colour comes back as slightly different values. Called on the camera or the player thread. */
     private void show(final int[] px, final int w, final int h, int tol) {
-        final boolean smooth = smoothView;
+        final boolean smooth = smoothView && tol >= 0, soft = smooth || tol < 0;   // tol < 0: drawn at its own size already (Sketch): scaled softly, not enlarged here
         final int f = smooth ? Flat.viewFactor(w, h) : 1, bw = w * f, bh = h * f;
         final int[] out;
         if (smooth) {
@@ -315,11 +315,11 @@ public class MainActivity extends Activity implements CameraSource.Listener {
             out = big;
         } else out = px;
         runOnUiThread(() -> {
-            if (bmp == null || bmp.getWidth() != bw || bmp.getHeight() != bh || bmpSmooth != smooth) {
+            if (bmp == null || bmp.getWidth() != bw || bmp.getHeight() != bh || bmpSmooth != soft) {
                 bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
-                bmpSmooth = smooth;
+                bmpSmooth = soft;
                 BitmapDrawable d = new BitmapDrawable(getResources(), bmp);
-                d.setFilterBitmap(smooth); // blocks stay hard-edged when the screen scales them; the smooth picture is scaled softly
+                d.setFilterBitmap(soft); // blocks stay hard-edged when the screen scales them; the smooth picture is scaled softly
                 preview.setImageDrawable(d);
             }
             bmp.setPixels(out, 0, bw, 0, 0, bw, bh);
@@ -532,6 +532,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
                 final int oldMin = cameraMin();                              // the camera's speed before these settings (0.42)
                 PuppetEncoder.mouthTrack = o.optBoolean("pmouth", true);
                 PuppetEncoder.inkLines = o.optBoolean("pink", true);
+                PuppetEncoder.sketch = PuppetPlayback.sketch = o.optBoolean("plook", true);   // Sketch (0.46): sends the light stream and draws Puppet files as ink and watercolour
                 smooth = Math.max(0, Math.min(6, o.optInt("smooth", smooth)));
                 palSec = Math.max(-1, Math.min(600, o.optInt("pal", palSec)));
                 cleanLvl = Math.max(1, Math.min(3, o.optInt("clean", cleanLvl)));
