@@ -199,6 +199,53 @@ public class PuppetTest {
                 check(moved > 10 && java.util.Arrays.equals(noM, atStart), "mouth: the player shuts the lips between the pictures from the MOUTH packet (" + moved + " pixels differ; without it the picture stays as at the first picture)");
                 PuppetDraw.lines = keepLines; mp.close();
             }
+            // 0.43: ink lines on the background (Ink, jni/ink.h)
+            {
+                int ow = 320, oh = 240;
+                byte[] inkMask = new byte[w * h];
+                for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) { double dx = (xx - 110) / 22.0, dy = (yy - 75) / 40.0; inkMask[yy * w + xx] = (byte) (dx * dx + dy * dy < 1 ? 1 : 0); }
+                byte[][] scene = new byte[2][];
+                for (int v = 0; v < 2; v++) {                                     // a room: a dark door, a bright window, a picture frame; the second 4 frame pixels to the right
+                    byte[] im = new byte[ow * oh * 4]; int ish = 4 * v;
+                    for (int yy = 0; yy < oh; yy++) for (int xx = 0; xx < ow; xx++) {
+                        int x = xx - ish, g = 128;
+                        if (x >= 30 && x < 80 && yy >= 40 && yy < 220) g = 60;
+                        if (x >= 100 && x < 170 && yy >= 30 && yy < 90) g = 225;
+                        if (x >= 110 && x < 150 && yy >= 130 && yy < 170 && (x < 114 || x >= 146 || yy < 134 || yy >= 166)) g = 30;
+                        if (inkMask[(yy * h / oh) * w + xx * w / ow] != 0) g = ((xx * 7 + yy * 13) & 63) * 3;   // the person: busy texture, must give no lines
+                        int o = 4 * (yy * ow + xx); im[o] = im[o + 1] = im[o + 2] = (byte) g; im[o + 3] = (byte) 255;
+                    }
+                    scene[v] = im;
+                }
+                Ink inkE = new Ink(w, h);
+                byte[] p1 = inkE.encode(scene[0], ow, oh, inkMask, null, 0), p2 = inkE.encode(scene[1], ow, oh, inkMask, new float[]{1, 0, 0, 1}, 80);
+                Ink.Reader ird = new Ink.Reader(w, h); ird.key(); byte[] m1 = ird.decode(p1); ird.key(); byte[] m2 = ird.decode(p2); ird.close();
+                int n1 = 0, onPerson = 0; double cx1 = 0, cx2 = 0; int n2 = 0;
+                for (int i = 0; m1 != null && i < m1.length; i++) if (m1[i] != 0) { n1++; cx1 += i % w; if (inkMask[i] != 0) onPerson++; }
+                for (int i = 0; m2 != null && i < m2.length; i++) if (m2[i] != 0) { n2++; cx2 += i % w; }
+                check(p1 != null && p1[0] == 0 && p1.length <= Ink.MAX_BYTES && n1 > 150 && onPerson == 0, "ink: a fresh line map for the first key, " + (p1 == null ? -1 : p1.length) + " B, " + n1 + " line pixels, " + onPerson + " on the person");
+                check(p2 != null && p2[0] == 1 && p2.length * 4 < p1.length && m2 != null && Math.abs(n2 - n1) < n1 / 10 && Math.abs(cx2 / Math.max(1, n2) - cx1 / Math.max(1, n1) - 2) < 0.6,
+                      String.format(java.util.Locale.ROOT, "ink: the camera moved 2 pixels: the next key sends only the change, %d B against %d, lines moved %.2f pixels", p2 == null ? -1 : p2.length, p1 == null ? -1 : p1.length, n2 > 0 && n1 > 0 ? cx2 / n2 - cx1 / n1 : 0));
+                Ink.Reader lost = new Ink.Reader(w, h); lost.key(); byte[] noInk = lost.decode(p2); lost.close();
+                check(noInk == null, "ink: a change without the key before it draws no lines (never lines from a wrong base)");
+                int keepLines = PuppetDraw.lines; PuppetDraw.lines = 0; int[][] fr = new int[2][];
+                for (int v = 0; v < 2; v++) {
+                    ByteArrayOutputStream sb = new ByteArrayOutputStream(); FrvWriter swr = new FrvWriter(sb, FrvWriter.PUPPET, w, h, FrvReader.BITSTREAM, 9);
+                    Exact sex = new Exact(w, h); Exact.Coded sk = sex.encodeMasked(flat, inkMask, PuppetDraw.keyBlock(w)); sex.close(); swr.write(FrvWriter.KEY, 0, sk.data, 0, sk.data.length);
+                    byte[] mk = PuppetDraw.encodeMask(inkMask, w, h); swr.write(FrvWriter.MASK, 0, mk, 0, mk.length);
+                    if (v == 1) swr.write(FrvWriter.INK, 0, p1, 0, p1.length);
+                    Points sp = new Points(PuppetDraw.SIZES); float[] fc = realFace(110, 70);
+                    int[] un = new int[64]; for (int i = 0; i < 60; i++) un[i] = (int) Math.rint(fc[i] * PuppetDraw.UNITS / w);
+                    un[60] = un[61] = un[62] = un[63] = PuppetDraw.CAM_ZERO;
+                    byte[] pb2 = sp.encode(new int[]{1, 0, 1}, un); swr.write(FrvWriter.POINTS, 0, pb2, 0, pb2.length); sp.close(); swr.close();
+                    PuppetPlayback ip = new PuppetPlayback(new FrvReader(sb.toByteArray())); fr[v] = ip.frameAt(0); ip.close();
+                }
+                int darker = 0, personHit = 0;
+                for (int i = 0; i < w * h; i++) if (fr[0][i] != fr[1][i]) { if (inkMask[i] != 0) personHit++; else if ((fr[1][i] & 255) < (fr[0][i] & 255)) darker++; }
+                PuppetDraw.lines = keepLines;
+                check(darker > 150 && personHit == 0, "ink: the player darkens the lines into the room (" + darker + " pixels) and never into the person (" + personHit + ")");
+                check(Ink.scale(160, 120) == 1 && Ink.scale(320, 240) == 2 && Ink.scale(480, 360) == 4, "ink: the line map is at most 160 pixels wide");
+            }
             check(PuppetDraw.lipGain == 1.3f && PuppetPlayback.calmPoints, "defaults: lip gain 1.3, calm points on");
         }
         // the person cut-out: the background becomes a coarse colour map, the person keeps the filter's colours

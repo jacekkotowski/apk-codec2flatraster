@@ -42,7 +42,7 @@ public class Lips {
         } finally { pd.close(); }
         long[] by = new long[16]; int[] cn = new int[16]; int samples = 0;
         for (FrvReader.Packet p : r.packets) { if (p.type < 16) { by[p.type] += p.data.length; cn[p.type]++; } if (p.type == FrvWriter.MOUTH) samples += p.data.length / 2; }
-        String[] nm = {"", "config", "key", "delta", "audio", "points", "face", "mask", "mouth"};
+        String[] nm = {"", "config", "key", "delta", "audio", "points", "face", "mask", "mouth", "ink"};
         StringBuilder sb = new StringBuilder("packets:");
         for (int t = 1; t < nm.length; t++) if (cn[t] > 0) sb.append(String.format(Locale.ROOT, " %s %d (%d B, %.0f bit/s)", nm[t], cn[t], by[t], by[t] * 8000.0 / Math.max(1, r.durationMs())));
         System.out.println(sb + "; mouth samples " + samples + "; file " + new File(a[0]).length() + " B, " + String.format(Locale.ROOT, "%.2f kbit/s", new File(a[0]).length() * 8.0 / Math.max(1, r.durationMs())));

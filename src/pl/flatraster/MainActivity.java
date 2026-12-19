@@ -531,6 +531,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
                 JSONObject o = new JSONObject(json);
                 final int oldMin = cameraMin();                              // the camera's speed before these settings (0.42)
                 PuppetEncoder.mouthTrack = o.optBoolean("pmouth", true);
+                PuppetEncoder.inkLines = o.optBoolean("pink", true);
                 smooth = Math.max(0, Math.min(6, o.optInt("smooth", smooth)));
                 palSec = Math.max(-1, Math.min(600, o.optInt("pal", palSec)));
                 cleanLvl = Math.max(1, Math.min(3, o.optInt("clean", cleanLvl)));

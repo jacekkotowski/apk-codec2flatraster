@@ -15,6 +15,8 @@ final class Exact implements java.io.Closeable {
     private static native int encodeMap(byte[] lab, byte[] pal, int k, int w, int h, byte[] out);
     /** As encodeMap, a delta picture against prev (same palette, not sent). */
     private static native int encodeMapDelta(byte[] prev, byte[] lab, int k, int w, int h, byte[] out);
+    /** One INK packet of the Puppet background lines (jni/ink.h, Ink): prev is replaced by the line map the packet gives. Returns the length, or -1. */
+    static native int encodeInk(byte[] rgba, int ow, int oh, byte[] mask, int w, int h, byte[] prev, boolean have, byte[] guess, int maxBytes, byte[] out);
     /** Decodes one packet into argb (w*h). Returns 0 or -1. */
     private static native int decode(long h, boolean key, byte[] data, int[] argb);
 

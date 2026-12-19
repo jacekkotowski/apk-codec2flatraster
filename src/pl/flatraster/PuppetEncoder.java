@@ -32,7 +32,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     private volatile String keyNote = "no key picture yet", pointsNote = "no frame yet", faceNote = "no face picture yet", albumNote = "album empty";
 
     PuppetEncoder(Context ctx, long flat, int w, int h, int keySeconds, PictureEncoder.Sink sink) {
-        this.flat = flat; this.w = w; this.h = h; this.sink = sink; this.keyMs = Math.max(1, keySeconds) * 1000L;
+        this.flat = flat; this.w = w; this.h = h; this.sink = sink; this.keyMs = Math.max(1, keySeconds) * 1000L; ink = new Ink(w, h);
         ex = new Exact(w, h);
         try { marks = new Landmarks(ctx); } catch (RuntimeException | UnsatisfiedLinkError | NoClassDefFoundError e) {
             ex.close(); points.close();
@@ -41,7 +41,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     }
 
     @Override public int codec() { return FrvWriter.PUPPET; }
-    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + faceNote + ", " + albumNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
+    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + (inkKeys > 0 ? "lines with " + inkKeys + " keys (" + inkChanges + " as changes), " + inkBytes + " B, " : "") + faceNote + ", " + albumNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
             + (detectN > 0 ? ", points take " + detectSum / detectN + " ms (longest " + detectMax + "), longest gap " + maxGapMs + " ms" : "")
             + (mouthCount > 0 ? ", mouth " + mouthCount + " samples (" + mouthSum / mouthCount + " ms each, " + mouthSkipped + " frames left out while busy), " + mouthSent + " sent, " + mouthBytes + " B" : mouthTrack ? ", no mouth samples between pictures" : "")
             + ", camera delay " + CameraSource.lastLagMs + " ms" + (AudioCapture.micShiftMs != Long.MIN_VALUE ? ", microphone stamp " + AudioCapture.micShiftMs + " ms" : ", no microphone stamp"); }
@@ -62,6 +62,10 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
 
     // ---- the mouth between pictures (0.42, MouthTrack) ----
     static volatile boolean mouthTrack = true;
+    /** The Background lines setting (0.43, on by default): ink lines for the room's shapes with each key picture (Ink). */
+    static volatile boolean inkLines = true;
+    private Ink ink;
+    private int inkBytes, inkKeys, inkChanges;
     private final long[] mouthT = new long[64]; private final float[] mouthR = new float[64];
     private int mouthN; private volatile long prevPicMs = -1; private long lastMouthMs = -1, mouthSum, mouthCount, mouthBytes, mouthSent; private float prevPicR = Float.NaN;
     /** A camera frame between two pictures: the mouth opening from the face model alone, on the mouth's own thread (0.42.1). The camera thread
@@ -105,6 +109,9 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
             keyBytes += c.data.length;
             byte[] mk = pm != null ? PuppetDraw.encodeMask(pm, w, h) : null;          // the person mask, so the player moves the person and not the room (0.37)
             if (mk != null) { sink.video(FrvWriter.MASK, timeMs, mk); keyBytes += mk.length; } lastKeyMs = timeMs; forceKey = false; faceDue = true;
+            byte[] ik = inkLines && mk != null ? ink.encode(last.rgba, last.ow, last.oh, pm, backgroundMove(), last.gw) : ink.encode(null, 0, 0, null, null, 0);
+            if (ik != null) { sink.video(FrvWriter.INK, timeMs, ik); inkBytes += ik.length; inkKeys++; if (ik[0] == 1) inkChanges++; }
+            keyNote += inkLines ? (ik != null ? ", lines " + ik.length + " B (" + (ik[0] == 1 ? "change" : "fresh") + ")" : ", no lines") : "";
             points.reset();
             keyGrey = last.grey; keyGw = last.gw; keyGh = last.gh; keyBox = personBox(last, last.gw, last.gh); keyFace = last.face;
         }

@@ -6,6 +6,7 @@
 #include "flat.h"
 #include "flatcode.h"
 #include "flatmove.h"
+#include "ink.h"
 #define X(n) Java_pl_flatraster_Exact_##n
 
 typedef struct { int w, h, k, have; uint8_t *lab; uint8_t pal[3 * FLATCODE_MAX_COLORS]; } Ex;   /* the last picture sent / shown */
@@ -154,5 +155,29 @@ JNIEXPORT jint JNICALL X(encodeMapDelta)(JNIEnv *e, jclass c, jbyteArray prev, j
     if (o) (*e)->ReleaseByteArrayElements(e, out, o, r < 0 ? JNI_ABORT : 0);
     if (l) (*e)->ReleaseByteArrayElements(e, lab, l, JNI_ABORT);
     if (p) (*e)->ReleaseByteArrayElements(e, prev, p, JNI_ABORT);
+    return r;
+}
+
+/* One INK packet of the Puppet background lines (jni/ink.h, 0.43): rgba ow x oh the frame as the models saw it, mask w x h (1 = person), prev w x h
+   the line map both sides hold (replaced by the one this packet gives), guess 4 bytes (the camera movement since the last key, flatmove units).
+   Returns the packet's length, or -1. */
+JNIEXPORT jint JNICALL X(encodeInk)(JNIEnv *e, jclass c, jbyteArray rgba, jint ow, jint oh, jbyteArray mask, jint w, jint h, jbyteArray prev, jboolean have,
+                                    jbyteArray guess, jint maxBytes, jbyteArray out) {
+    if (!rgba || !mask || !prev || !guess || !out || w < 4 || h < 4 || ow < 1 || oh < 1) return -1;
+    if ((*e)->GetArrayLength(e, rgba) < 4 * ow * oh || (*e)->GetArrayLength(e, mask) < w * h || (*e)->GetArrayLength(e, prev) < w * h || (*e)->GetArrayLength(e, guess) < 4) return -1;
+    uint8_t *g = malloc((size_t)w * h); if (!g) return -1;
+    jbyte *px = (*e)->GetByteArrayElements(e, rgba, NULL), *m = (*e)->GetByteArrayElements(e, mask, NULL), *p = (*e)->GetByteArrayElements(e, prev, NULL);
+    jbyte *q = (*e)->GetByteArrayElements(e, guess, NULL), *o = (*e)->GetByteArrayElements(e, out, NULL);
+    int r = -1;
+    if (px && m && p && q && o) {
+        ink_grey((const uint8_t *)px, ow, oh, g, w, h);
+        r = ink_encode(g, (const uint8_t *)m, w, h, (uint8_t *)p, have, (const int8_t *)q, maxBytes, (uint8_t *)o, (*e)->GetArrayLength(e, out));
+    }
+    if (o) (*e)->ReleaseByteArrayElements(e, out, o, r < 0 ? JNI_ABORT : 0);
+    if (q) (*e)->ReleaseByteArrayElements(e, guess, q, JNI_ABORT);
+    if (p) (*e)->ReleaseByteArrayElements(e, prev, p, r < 0 ? JNI_ABORT : 0);
+    if (m) (*e)->ReleaseByteArrayElements(e, mask, m, JNI_ABORT);
+    if (px) (*e)->ReleaseByteArrayElements(e, rgba, px, JNI_ABORT);
+    free(g);
     return r;
 }

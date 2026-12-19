@@ -2,7 +2,7 @@
 
 Android app that records low-frame-rate video made flat on purpose (few solid colours, hard edges) so it needs very few bits, together with a DRED voice track (the neural speech coder in Opus). Built so the same packets can later be sent over a narrow link such as HF radio. Everything is stored in one `.frv` file; the app can also save a normal `.mp4`.
 
-Current version: 0.42.1. New in it (built and tested on a computer; **not run on a phone**): the mouth between pictures is measured on a thread of its own, so pictures no longer go missing (0.42 on the owner's phone: the mouth track worked, 22 samples in 22 s for 44 bytes, but 27 pictures were skipped with the camera at 30 frames a second).
+Current version: 0.43. New in it (built and tested on a computer; **not run on a phone**): **room lines** in Puppet. Thin dark ink lines for the room's strong edges (door, window, shelves, lamps) over the coarse colour room, so the place is recognisable. The lines are sent with the first full picture (about 150 to 400 bytes) and then only what changed (typically 10 to 100 bytes a full picture), moved with the camera like the room. Setting: Puppet, "Room lines" (on by default).
 
 0.42 brought (built and tested on a computer; **not run on a phone**): **Mouth between pictures** (Puppet, setting on by default): the camera runs at 25 frames a second and the face model alone measures the mouth on the frames between pictures; only what the pictures can't tell is sent (a p, b or m shutting the lips between two pictures), about 15 bytes a second on a talking-head clip, and the player opens and shuts the lips to it, drawing 25 pictures a second. Also: colour areas no longer break up into small patches as time passes without new colours: the filter remembers the cleaned picture, not its raw decisions (small specks 26 to 43% fewer on two real clips; borders follow moving things as before).
 
@@ -14,7 +14,7 @@ Current version: 0.42.1. New in it (built and tested on a computer; **not run on
 
 ## Download
 
-[`dist/FlatRaster-0.42.1.apk`](dist/FlatRaster-0.42.1.apk), signed with the project key, installs over earlier versions.
+[`dist/FlatRaster-0.43.apk`](dist/FlatRaster-0.43.apk), signed with the project key, installs over earlier versions.
 
 ## How it works
 

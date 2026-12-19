@@ -1,0 +1,193 @@
+/* Ink lines on the Puppet background (0.43; measured in tools/ink, PLAN.md "Ink lines"): thin dark lines for the room's strong edges, over the
+   coarse colour room of the key picture. Sent with each key picture as an INK packet:
+     flag   1 byte: 0, a fresh line map follows as an Exact key picture (two colours, index 1 = line); 1, the change follows as an Exact delta
+            picture (jni/flatmove.h: the camera movement, then the map coded against the last line map moved by it)
+   The sender and the player both keep the last line map, so a room that stays costs almost nothing after the first key (the measurement:
+   2 to 136 bytes a key against 60 to 556 for fresh lines). The sender keeps an old line pixel while the new frame still has an edge within 2
+   pixels, adds new edge fragments of at least LEN pixels lying more than 2 pixels from the kept lines, and sends whichever is smaller, the
+   change or a fresh map (a hand-held camera breaks moved lines up). Edges: grey picture at the map size, bilateral filter (radius 2, colour
+   sigma 40, space sigma 5), Canny 80/160 (Sobel 3 x 3, |gx| + |gy|), nothing within 2 pixels of the person, thinned (Zhang and Suen),
+   fragments shorter than LEN pixels dropped. A fresh map over max_bytes drops shorter fragments (LEN doubled) until it fits. */
+#ifndef INK_H
+#define INK_H
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include "flatcode.h"
+#include "flatmove.h"
+
+#define INK_LEN 8
+#define INK_LO 80
+#define INK_HI 160
+
+static const uint8_t INK_PAL[6] = {0, 0, 0, 255, 255, 255};
+
+/* Grey (BT.601) of the RGBA frame (ow x oh) averaged into w x h. */
+static inline void ink_grey(const uint8_t *rgba, int ow, int oh, uint8_t *g, int w, int h) {
+    for (int y = 0; y < h; y++) {
+        int y0 = y * oh / h, y1 = (y + 1) * oh / h; if (y1 <= y0) y1 = y0 + 1;
+        for (int x = 0; x < w; x++) {
+            int x0 = x * ow / w, x1 = (x + 1) * ow / w; if (x1 <= x0) x1 = x0 + 1;
+            uint32_t s = 0, n = 0;
+            for (int yy = y0; yy < y1 && yy < oh; yy++) for (int xx = x0; xx < x1 && xx < ow; xx++) {
+                const uint8_t *p = rgba + 4 * ((size_t)yy * ow + xx); s += 77u * p[0] + 150u * p[1] + 29u * p[2]; n++;
+            }
+            g[(size_t)y * w + x] = (uint8_t)(n ? (s / n) >> 8 : 0);
+        }
+    }
+}
+
+static inline int ink_at(const uint8_t *g, int w, int h, int x, int y) { x = x < 0 ? 0 : x >= w ? w - 1 : x; y = y < 0 ? 0 : y >= h ? h - 1 : y; return g[(size_t)y * w + x]; }
+
+/* Bilateral filter, radius 2 (the 21 pixels within 2), colour sigma 40, space sigma 5. */
+static inline void ink_bilateral(const uint8_t *g, uint8_t *o, int w, int h) {
+    float cw[256], sw[9];
+    for (int i = 0; i < 256; i++) cw[i] = expf(-(float)(i * i) / (2 * 40.0f * 40.0f));
+    for (int i = 0; i < 9; i++) sw[i] = expf(-(float)i / (2 * 5.0f * 5.0f));
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        int c = g[(size_t)y * w + x]; float s = 0, n = 0;
+        for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) {
+            int r = dx * dx + dy * dy; if (r > 4) continue;
+            int v = ink_at(g, w, h, x + dx, y + dy); float wt = sw[r] * cw[abs(v - c)];
+            s += wt * v; n += wt;
+        }
+        o[(size_t)y * w + x] = (uint8_t)(s / n + 0.5f);
+    }
+}
+
+/* Canny: 1 = edge. scratch: 6*w*h bytes. */
+static inline void ink_canny(const uint8_t *g, uint8_t *e, int w, int h, uint8_t *scratch) {
+    size_t n = (size_t)w * h;
+    int16_t *gx = (int16_t *)scratch, *gy = gx + n; uint16_t *mag = (uint16_t *)(gy + n);
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        int a = ink_at(g, w, h, x - 1, y - 1), b = ink_at(g, w, h, x, y - 1), c = ink_at(g, w, h, x + 1, y - 1);
+        int d = ink_at(g, w, h, x - 1, y), f = ink_at(g, w, h, x + 1, y);
+        int p = ink_at(g, w, h, x - 1, y + 1), q = ink_at(g, w, h, x, y + 1), r = ink_at(g, w, h, x + 1, y + 1);
+        int sx = (c + 2 * f + r) - (a + 2 * d + p), sy = (p + 2 * q + r) - (a + 2 * b + c);
+        size_t i = (size_t)y * w + x; gx[i] = (int16_t)sx; gy[i] = (int16_t)sy; mag[i] = (uint16_t)(abs(sx) + abs(sy));
+    }
+    memset(e, 0, n);                                                  /* 0 none, 1 weak, 2 strong, after thinning to the ridge */
+    const float T1 = 0.41421356f, T2 = 2.41421356f;                   /* tan 22.5 and 67.5 degrees */
+    for (int y = 1; y < h - 1; y++) for (int x = 1; x < w - 1; x++) {
+        size_t i = (size_t)y * w + x; int m = mag[i]; if (m <= INK_LO) continue;
+        int ax = abs(gx[i]), ay = abs(gy[i]); int keep;
+        if (ay < ax * T1) keep = m > mag[i - 1] && m >= mag[i + 1];
+        else if (ay > ax * T2) keep = m > mag[i - w] && m >= mag[i + w];
+        else { int s = (gx[i] ^ gy[i]) < 0 ? -1 : 1; keep = m > mag[i - w - s] && m > mag[i + w + s]; }
+        if (keep) e[i] = m > INK_HI ? 2 : 1;
+    }
+    int *stack = (int *)malloc(n * sizeof(int)); if (!stack) { memset(e, 0, n); return; }
+    int sp = 0;
+    for (size_t i = 0; i < n; i++) if (e[i] == 2) stack[sp++] = (int)i;
+    while (sp > 0) {
+        int i = stack[--sp], x = i % w, y = i / w;
+        for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+            int xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+            int j = yy * w + xx; if (e[j] == 1) { e[j] = 2; stack[sp++] = j; }
+        }
+    }
+    free(stack);
+    for (size_t i = 0; i < n; i++) e[i] = e[i] == 2;
+}
+
+/* d = 1 where m has a 1 within 2 pixels (5 x 5 square). */
+static inline void ink_dilate(const uint8_t *m, uint8_t *d, int w, int h) {
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        int v = 0;
+        for (int dy = -2; dy <= 2 && !v; dy++) { int yy = y + dy; if (yy < 0 || yy >= h) continue; for (int dx = -2; dx <= 2; dx++) { int xx = x + dx; if (xx >= 0 && xx < w && m[(size_t)yy * w + xx]) { v = 1; break; } } }
+        d[(size_t)y * w + x] = (uint8_t)v;
+    }
+}
+
+/* Zhang and Suen thinning, at most 10 rounds. scratch: w*h bytes. */
+static inline void ink_thin(uint8_t *e, int w, int h, uint8_t *kill) {
+    for (int round = 0; round < 10; round++) {
+        int changed = 0;
+        for (int step = 0; step < 2; step++) {
+            memset(kill, 0, (size_t)w * h);
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                if (!e[(size_t)y * w + x]) continue;
+                #define P(dx, dy) ((x + (dx) >= 0 && x + (dx) < w && y + (dy) >= 0 && y + (dy) < h) ? e[(size_t)(y + (dy)) * w + x + (dx)] : 0)
+                int p2 = P(0, -1), p3 = P(1, -1), p4 = P(1, 0), p5 = P(1, 1), p6 = P(0, 1), p7 = P(-1, 1), p8 = P(-1, 0), p9 = P(-1, -1);
+                #undef P
+                int b = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9;
+                int s[9] = {p2, p3, p4, p5, p6, p7, p8, p9, p2}, a = 0;
+                for (int i = 0; i < 8; i++) a += !s[i] && s[i + 1];
+                int c = step == 0 ? (!(p2 && p4 && p6) && !(p4 && p6 && p8)) : (!(p2 && p4 && p8) && !(p2 && p6 && p8));
+                if (b >= 2 && b <= 6 && a == 1 && c) kill[(size_t)y * w + x] = 1;
+            }
+            for (size_t i = 0; i < (size_t)w * h; i++) if (kill[i]) { e[i] = 0; changed = 1; }
+        }
+        if (!changed) break;
+    }
+}
+
+/* Drops 8-connected fragments of e smaller than len pixels (in place). */
+static inline void ink_drop_short(uint8_t *e, int w, int h, int len) {
+    size_t n = (size_t)w * h;
+    int *stack = (int *)malloc(n * sizeof(int) * 2); if (!stack) return;
+    int *comp = stack + n; uint8_t *seen = (uint8_t *)calloc(n, 1); if (!seen) { free(stack); return; }
+    for (size_t s = 0; s < n; s++) {
+        if (!e[s] || seen[s]) continue;
+        int sp = 0, nc = 0; stack[sp++] = (int)s; seen[s] = 1;
+        while (sp > 0) {
+            int i = stack[--sp], x = i % w, y = i / w; comp[nc++] = i;
+            for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+                int xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+                int j = yy * w + xx; if (e[j] && !seen[j]) { seen[j] = 1; stack[sp++] = j; }
+            }
+        }
+        if (nc < len) for (int i = 0; i < nc; i++) e[comp[i]] = 0;
+    }
+    free(seen); free(stack);
+}
+
+/* The room's edges, thinned, before the length rule: grey w x h, mask w x h (1 = person). scratch: 8*w*h bytes. */
+static inline void ink_edges(const uint8_t *grey, const uint8_t *mask, int w, int h, uint8_t *e, uint8_t *scratch) {
+    size_t n = (size_t)w * h; uint8_t *sm = scratch, *pm = scratch + n, *cs = scratch + 2 * n;
+    ink_bilateral(grey, sm, w, h);
+    ink_canny(sm, e, w, h, cs);
+    if (mask) { ink_dilate(mask, pm, w, h); for (size_t i = 0; i < n; i++) if (pm[i]) e[i] = 0; }
+    ink_thin(e, w, h, pm);
+}
+
+/* The kept map: old lines (moved) the frame still supports, plus new fragments of at least len pixels away from them. scratch: 2*w*h. */
+static inline void ink_keep(const uint8_t *moved, const uint8_t *fresh, int w, int h, int len, uint8_t *out, uint8_t *scratch) {
+    size_t n = (size_t)w * h; uint8_t *df = scratch, *dm = scratch + n;
+    ink_dilate(fresh, df, w, h); ink_dilate(moved, dm, w, h);
+    for (size_t i = 0; i < n; i++) out[i] = fresh[i] && !dm[i];
+    ink_drop_short(out, w, h, len);
+    for (size_t i = 0; i < n; i++) out[i] = out[i] || (moved[i] && df[i]);
+}
+
+/* One INK packet. grey, mask (1 = person): w x h. prev: the line map both sides hold (in: the last one, if have; out: the one this packet
+   gives). guess: the camera movement since the last key (flatmove units, present to last). Returns the packet's length, or -1. */
+static inline int ink_encode(const uint8_t *grey, const uint8_t *mask, int w, int h, uint8_t *prev, int have, const int8_t guess[4], int max_bytes,
+                             uint8_t *out, int cap) {
+    size_t n = (size_t)w * h; int r = -1;
+    uint8_t *mem = (uint8_t *)malloc(14 * n + 2 * (size_t)cap); if (!mem) return -1;
+    uint8_t *thin = mem, *fresh = mem + n, *moved = mem + 2 * n, *kept = mem + 3 * n, *scratch = mem + 4 * n, *a = mem + 14 * n, *b = a + cap;
+    ink_edges(grey, mask, w, h, thin, scratch);
+    int len = INK_LEN, na = -1;
+    for (int tries = 0; tries < 5; tries++, len *= 2) {                 /* the length rule; a busy room drops its shorter fragments to fit */
+        memcpy(fresh, thin, n); ink_drop_short(fresh, w, h, len);
+        a[0] = 0; na = flatcode_encode_key(fresh, w, h, INK_PAL, 2, a + 1, cap - 1);
+        if (na >= 0) na += 1;
+        if (na >= 0 && na <= max_bytes) break;
+    }
+    int nb = -1;
+    if (have) {
+        int8_t p[4]; flatmove_best(prev, fresh, w, h, guess, p, scratch);
+        flatmove_apply(prev, moved, w, h, p);
+        ink_keep(moved, fresh, w, h, len, kept, scratch);
+        b[0] = 1; int head = flatmove_put(p, b + 1);
+        int m = flatcode_encode_delta(moved, kept, w, h, 2, NULL, b + 1 + head, cap - 1 - head);
+        if (m >= 0) nb = 1 + head + m;
+    }
+    if (nb >= 0 && (na < 0 || nb <= na)) { memcpy(out, b, (size_t)nb); memcpy(prev, kept, n); r = nb; }
+    else if (na >= 0) { memcpy(out, a, (size_t)na); memcpy(prev, fresh, n); r = na; }
+    free(mem);
+    return r;
+}
+#endif
