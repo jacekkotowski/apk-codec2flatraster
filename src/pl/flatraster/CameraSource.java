@@ -40,7 +40,9 @@ final class CameraSource {
     private ImageReader reader;
     private volatile double fps = 2;
     private volatile int deviceDegrees;
-    private long lastNs;
+    private final FramePacer pacer = new FramePacer();
+    /** Exposure time and rolling-shutter skew of the latest frame (0.41), for the middle of the picture's exposure. */
+    private volatile long exposureNs, skewNs;
     /** The sensor's clock: 1 for elapsedRealtimeNanos (SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME), 0 unknown (in practice the same clock as System.nanoTime). */
     private int tsSource;
     private int sensorDegrees;
@@ -128,7 +130,7 @@ final class CameraSource {
                                     session = s;
                                     request = rb;
                                     callback = !useFace ? null : new CameraCaptureSession.CaptureCallback() {
-                                        @Override public void onCaptureCompleted(CameraCaptureSession cs, CaptureRequest rq, TotalCaptureResult res) { onFaces(res); }
+                                        @Override public void onCaptureCompleted(CameraCaptureSession cs, CaptureRequest rq, TotalCaptureResult res) { onTimes(res); onFaces(res); }
                                     };
                                     try { applyLock(); }
                                     catch (CameraAccessException | IllegalStateException e) { listener.cameraError("The camera did not start: " + e.getMessage()); }
@@ -152,12 +154,12 @@ final class CameraSource {
             if (img == null || closed) return;
             long now = System.nanoTime();
             int rot = front ? (sensorDegrees + deviceDegrees) % 360 : (sensorDegrees - deviceDegrees + 360) % 360;
-            if (now - lastNs < (long) (1e9 / fps) - 5_000_000L) { // not due yet: the frame is joined into the next picture, or dropped
+            long taken = takenNs(img, now);
+            if (!pacer.take(taken, fps)) { // not due yet: the frame is joined into the next picture, or dropped
                 if (gather) listener.extra(img, rot, false, now, faceRect);
                 return;
             }
-            lastNs = now;
-            listener.frame(img, rot, false, takenNs(img, now), faces, faceRect); // front camera is not mirrored: the recording shows the scene as it is
+            listener.frame(img, rot, false, taken, faces, faceRect); // front camera is not mirrored: the recording shows the scene as it is
         } catch (IllegalStateException ignored) {
         } finally { if (img != null) img.close(); }
     }
@@ -165,8 +167,12 @@ final class CameraSource {
     /** When the picture was taken, on the System.nanoTime clock (0.40): the sensor's own time stamp (start of exposure), not the time the app
      *  receives the picture, which on the owner's phone was about 120 ms later than the sound. A time that can't be right (in the future, or more than
      *  half a second old) falls back to the time received. */
+    private void onTimes(TotalCaptureResult res) {
+        Long e = res.get(CaptureResult.SENSOR_EXPOSURE_TIME), k = res.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW);
+        exposureNs = e == null || e < 0 || e > 500_000_000L ? 0 : e; skewNs = k == null || k < 0 || k > 200_000_000L ? 0 : k;
+    }
     private long takenNs(Image img, long now) {
-        long t = img.getTimestamp();
+        long t = img.getTimestamp() + exposureNs / 2 + skewNs / 2;   // 0.41: the middle of the exposure in the middle row, not the start of the first row (0.40 measured the picture 0 to 40 ms early)
         if (tsSource == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME) t -= android.os.SystemClock.elapsedRealtimeNanos() - System.nanoTime();
         boolean ok = t <= now && now - t < 500_000_000L;
         lastLagMs = ok ? (now - t) / 1_000_000 : -1;
