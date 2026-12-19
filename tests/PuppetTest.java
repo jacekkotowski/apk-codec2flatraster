@@ -170,6 +170,35 @@ public class PuppetTest {
                 PuppetDraw.lines = keepLines; calmP.close(); rawP.close();
                 check(same, "calm points: a mouth opening and shutting at 6 pictures a second and a blink play exactly as recorded");
             }
+            // 0.42: the mouth between pictures (MouthTrack)
+            {
+                float[] mo = realFace(80, 66); for (int i : new int[]{15, 17, 24, 25, 28, 29}) mo[2 * i + 1] += 4f;
+                float ro = MouthTrack.ratio(mo), rc = MouthTrack.ratio(MouthTrack.apply(mo, 0f));
+                check(ro > 0.1f && rc < 0.005f && Math.abs(MouthTrack.ratio(MouthTrack.apply(mo, 0.2f)) - 0.2f) < 0.005f, String.format(java.util.Locale.ROOT, "mouth: the lips are opened and shut to the opening asked (open %.3f, shut %.4f)", ro, rc));
+                long[] ts = {33, 67, 100, 133, 167, 200, 233, 267, 300, 333, 367}; float[] lin = new float[11], paR = new float[11];
+                for (int i = 0; i < 11; i++) { lin[i] = ro; paR[i] = ts[i] >= 133 && ts[i] <= 233 ? 0f : ro; }   // "paR": lips shut for 100 ms between two mo pictures
+                check(MouthTrack.encode(0, ro, 400, ro, ts, lin, 11) == null, "mouth: nothing is sent when the pictures already tell it");
+                byte[] mt = MouthTrack.encode(0, ro, 400, ro, ts, paR, 11);
+                MouthTrack.Samples ms = MouthTrack.decode(mt, 400);
+                float mid = MouthTrack.at(183, 0, ro, 400, ro, ms), before = MouthTrack.at(50, 0, ro, 400, ro, ms);
+                check(mt != null && mt.length <= 8 && mid < 0.01f && Math.abs(before - ro) < 0.02f, String.format(java.util.Locale.ROOT, "mouth: a p shutting the lips for 100 ms between two pictures is sent in %d bytes and shown shut (%.3f in the middle, %.3f before)", mt == null ? -1 : mt.length, mid, before));
+                int keepLines = PuppetDraw.lines; PuppetDraw.lines = 0;
+                ByteArrayOutputStream sb = new ByteArrayOutputStream(); FrvWriter swr = new FrvWriter(sb, FrvWriter.PUPPET, w, h, FrvReader.BITSTREAM, 9);
+                Exact sex = new Exact(w, h); Exact.Coded sk = sex.encode(flat, true); sex.close(); swr.write(FrvWriter.KEY, 0, sk.data, 0, sk.data.length);
+                Points sp = new Points(PuppetDraw.SIZES);
+                for (int k = 0; k < 2; k++) {
+                    int[] un = new int[64]; for (int i = 0; i < 60; i++) un[i] = (int) Math.rint(mo[i] * PuppetDraw.UNITS / w);
+                    un[60] = un[61] = un[62] = un[63] = PuppetDraw.CAM_ZERO;
+                    byte[] pb2 = sp.encode(new int[]{1, 0, 1}, un); swr.write(FrvWriter.POINTS, k * 400L, pb2, 0, pb2.length);
+                    if (k == 1) swr.write(FrvWriter.MOUTH, 400, mt, 0, mt.length);
+                }
+                sp.close(); swr.close();
+                PuppetPlayback mp = new PuppetPlayback(new FrvReader(sb.toByteArray()));
+                int[] withM = mp.frameAt(183), atStart = mp.frameAt(0); PuppetPlayback.useMouth = false; int[] noM = mp.frameAt(183); PuppetPlayback.useMouth = true;
+                int moved = 0; for (int i = 0; i < withM.length; i++) if (withM[i] != noM[i]) moved++;
+                check(moved > 10 && java.util.Arrays.equals(noM, atStart), "mouth: the player shuts the lips between the pictures from the MOUTH packet (" + moved + " pixels differ; without it the picture stays as at the first picture)");
+                PuppetDraw.lines = keepLines; mp.close();
+            }
             check(PuppetDraw.lipGain == 1.3f && PuppetPlayback.calmPoints, "defaults: lip gain 1.3, calm points on");
         }
         // the person cut-out: the background becomes a coarse colour map, the person keeps the filter's colours

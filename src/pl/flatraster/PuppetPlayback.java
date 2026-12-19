@@ -8,10 +8,12 @@ import java.util.List;
  *  cross-faded in over FADE_MS instead of jumping, and the background follows the camera by the movement (shift, turn, zoom) sent with each picture. Pure Java (the natives
  *  of Exact and Points), so it is tested on a computer. */
 final class PuppetPlayback implements java.io.Closeable {
-    static final int FADE_MS = 600, FPS = 12;
+    static final int FADE_MS = 600, FPS = 25;   // 25 (0.42, was 12): the mouth track has samples 40 ms apart
+    /** false: the lips between pictures by straight lines only (tests, measurements). */
+    static volatile boolean useMouth = true;
 
     /** One recorded picture of a segment (the pictures after one key picture): time, face (30 points) and body (8), in picture pixels, or null; cam: the background's movement {dx, dy, turn, zoom}, the shift in pixels. */
-    private static final class Pic { long t; float[] face, body; float[] cam = {0, 0, 0, 1}; }
+    private static final class Pic { long t; float[] face, body; float[] cam = {0, 0, 0, 1}; MouthTrack.Samples mouth; /* the mouth between the picture before and this one (0.42) */ }
     /** A key picture and the pictures that follow it. ref*: the first face and body points after the key (what the key picture shows). */
     private static final class Seg { long t; int[] px, keyPx, room; byte[] mask; final List<Pic> pics = new ArrayList<>(); float[] refFace, refBody; int idx, baseEntry = -1; byte[] faceData; }
     /** The face album (0.32): every face picture and album entry of the file; a frame shows the one nearest to its points. useAlbum false: key faces only (tests, measurements). */
@@ -51,6 +53,8 @@ final class PuppetPlayback implements java.io.Closeable {
                         double[] m = FacePicture.toCanvas(cur.refFace, ed);
                         if (m != null) FacePicture.pasteCanvas(cur.px, w, h, m, can, e.cw, e.ch);
                     }
+                } else if (p.type == FrvWriter.MOUTH && cur != null && !cur.pics.isEmpty() && cur.pics.get(cur.pics.size() - 1).t == p.timeMs) {
+                    cur.pics.get(cur.pics.size() - 1).mouth = MouthTrack.decode(p.data, p.timeMs);   // follows the POINTS packet of its picture
                 } else if (p.type == FrvWriter.POINTS && cur != null) {
                     int[] present = new int[PuppetDraw.SIZES.length], units = new int[pd.points * 2];
                     if (!pd.decode(p.data, present, units)) continue;
@@ -111,6 +115,8 @@ final class PuppetPlayback implements java.io.Closeable {
             float f = (float) (ms - a.t) / (b.t - a.t);
             face = lerp(a.face, b.face, f); body = lerp(a.body, b.body, f);
             cam = lerp(a.cam, b.cam, f);
+            if (useMouth && b.mouth != null && face != null && a.face != null && b.face != null)   // the lips between the pictures, as measured (0.42)
+                face = MouthTrack.apply(face, MouthTrack.at(ms, a.t, MouthTrack.ratio(a.face), b.t, MouthTrack.ratio(b.face), b.mouth));
         }
         int[] px = s.px; float[] ref = s.refFace;
         int pick = useAlbum && s.refFace != null && face != null ? FaceAlbum.choose(album, face, s.idx) : -1;

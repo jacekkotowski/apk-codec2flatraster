@@ -41,6 +41,10 @@ final class CameraSource {
     private volatile double fps = 2;
     private volatile int deviceDegrees;
     private final FramePacer pacer = new FramePacer();
+    /** Camera frames a second wanted at least, besides twice the picture rate (0.42: 25 for the mouth between pictures); frames between pictures are
+     *  passed on (listener.extra) when this is set, not only when frames are joined. Set before open. */
+    private volatile int minRate;
+    void setMinRate(int r) { minRate = r; }
     /** Exposure time and rolling-shutter skew of the latest frame (0.41), for the middle of the picture's exposure. */
     private volatile long exposureNs, skewNs;
     /** The sensor's clock: 1 for elapsedRealtimeNanos (SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME), 0 unknown (in practice the same clock as System.nanoTime). */
@@ -107,10 +111,11 @@ final class CameraSource {
                 Range<Integer>[] ranges = ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
                 Range<Integer> low = null;
                 if (ranges != null) for (Range<Integer> r : ranges) if (low == null || r.getUpper() < low.getUpper() || (r.getUpper().equals(low.getUpper()) && r.getLower() < low.getLower())) low = r;
-                if (ranges != null && low != null && low.getLower() < 2 * fps) {
+                for (double need : new double[]{Math.max(2 * fps, minRate), 2 * fps}) {   // the mouth's rate if the camera offers it, else twice the picture rate
+                    if (ranges == null || low == null || low.getLower() >= need) break;
                     Range<Integer> fast = null;
-                    for (Range<Integer> r : ranges) if (r.getLower() >= 2 * fps && (fast == null || r.getUpper() < fast.getUpper() || (r.getUpper().equals(fast.getUpper()) && r.getLower() < fast.getLower()))) fast = r;
-                    if (fast != null) low = fast;
+                    for (Range<Integer> r : ranges) if (r.getLower() >= need && (fast == null || r.getUpper() < fast.getUpper() || (r.getUpper().equals(fast.getUpper()) && r.getLower() < fast.getLower()))) fast = r;
+                    if (fast != null) { low = fast; break; }
                 }
                 Integer tss = ch.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE);
                 tsSource = tss == null ? 0 : tss;
@@ -156,7 +161,7 @@ final class CameraSource {
             int rot = front ? (sensorDegrees + deviceDegrees) % 360 : (sensorDegrees - deviceDegrees + 360) % 360;
             long taken = takenNs(img, now);
             if (!pacer.take(taken, fps)) { // not due yet: the frame is joined into the next picture, or dropped
-                if (gather) listener.extra(img, rot, false, now, faceRect);
+                if (gather || minRate > 0) listener.extra(img, rot, false, taken, faceRect);
                 return;
             }
             listener.frame(img, rot, false, taken, faces, faceRect); // front camera is not mirrored: the recording shows the scene as it is

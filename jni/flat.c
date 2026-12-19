@@ -1007,6 +1007,11 @@ int flat_run(Flat *f, int smooth, int hold, int clean, int ignore) {
             majority(f, src, dst); src = dst;
         }
     }
+    /* 0.42: the hold remembers the cleaned picture, not the raw decisions. Until 0.41 a speck the clean-up took off the screen stayed in the memory,
+       was carried with the movement and held there, so specks piled up into many small patches until the next new palette (the owner saw smooth
+       borders turn into a multitude of small patches when the colours were not renewed often). Not with "Ignore repeating movement", whose own
+       history works from the raw decisions. */
+    if (clean > 0 && ignore <= 0) memcpy(f->raw, f->out, n);
     for (int p = 0; p < f->round; p++) { mode5(f, f->out, f->ty); memcpy(f->out, f->ty, n); }
     if (f->coarse) coarsen(f);
     return rebuilt;

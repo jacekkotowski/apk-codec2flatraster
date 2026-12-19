@@ -193,10 +193,14 @@ public class MainActivity extends Activity implements CameraSource.Listener {
         if (camera != null) camera.close();
         camera = new CameraSource(this);
         camera.setFps(fps);
+        camera.setMinRate(cameraMin());
         camera.setGather(joinFrames);
         camera.setDeviceDegrees(getWindowManager().getDefaultDisplay().getRotation() * 90);
         camera.open(this, front);
     }
+
+    /** 25 camera frames a second for the mouth between pictures (0.42), when recording Puppet with it on; 0 otherwise. */
+    private int cameraMin() { return wantCodec == FrvWriter.PUPPET && PuppetEncoder.mouthTrack ? 25 : 0; }
 
     @Override public void cameraError(String message) { cameraOn = false; notice = message; }
 
@@ -225,6 +229,9 @@ public class MainActivity extends Activity implements CameraSource.Listener {
     @Override public void extra(Image img, int rotation, boolean mirror, long timeNs, int[] faceRect) {
         if (player != null && !recording) return;
         synchronized (lock) {
+            if (recording && enc instanceof PuppetEncoder) {                  // the mouth between pictures (0.42)
+                try { ((PuppetEncoder) enc).mouthFrame(img, rotation, mirror, Math.max(0, (timeNs - recStartNs) / 1_000_000)); } catch (Exception ignored) {}
+            }
             if (flat == 0 || !joinFrames) return;
             int[] s = SIZES[sizeIdx];
             if (!recording && (fw != (portrait ? s[1] : s[0]) || fh != (portrait ? s[0] : s[1]) || fk != colors)) return; // the filter is about to be rebuilt
@@ -522,6 +529,8 @@ public class MainActivity extends Activity implements CameraSource.Listener {
         @JavascriptInterface public void config(String json) {
             try {
                 JSONObject o = new JSONObject(json);
+                final int oldMin = cameraMin();                              // the camera's speed before these settings (0.42)
+                PuppetEncoder.mouthTrack = o.optBoolean("pmouth", true);
                 smooth = Math.max(0, Math.min(6, o.optInt("smooth", smooth)));
                 palSec = Math.max(-1, Math.min(600, o.optInt("pal", palSec)));
                 cleanLvl = Math.max(1, Math.min(3, o.optInt("clean", cleanLvl)));
@@ -563,7 +572,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
                 if (m >= 0) voiceQ = m;
                 double oldFps = fps;
                 fps = Math.max(0.2, Math.min(15, o.optDouble("fps", fps)));
-                final boolean f = o.optBoolean("front", front), rate = fps != oldFps && !recording;   // the camera's speed is chosen from the picture rate when it opens (0.40)
+                final boolean f = o.optBoolean("front", front), rate = (fps != oldFps || cameraMin() != oldMin) && !recording;   // the camera's speed is chosen from the picture rate when it opens (0.40)
                 runOnUiThread(() -> {
                     if (camera != null) camera.setFps(fps);
                     boolean turn = f != front; front = f;

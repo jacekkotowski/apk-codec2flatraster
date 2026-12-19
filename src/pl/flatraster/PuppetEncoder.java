@@ -43,6 +43,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     @Override public int codec() { return FrvWriter.PUPPET; }
     @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + faceNote + ", " + albumNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
             + (detectN > 0 ? ", points take " + detectSum / detectN + " ms (longest " + detectMax + "), longest gap " + maxGapMs + " ms" : "")
+            + (mouthCount > 0 ? ", mouth " + mouthCount + " samples (" + mouthSum / mouthCount + " ms each), " + mouthSent + " sent, " + mouthBytes + " B" : mouthTrack ? ", no mouth samples between pictures" : "")
             + ", camera delay " + CameraSource.lastLagMs + " ms" + (AudioCapture.micShiftMs != Long.MIN_VALUE ? ", microphone stamp " + AudioCapture.micShiftMs + " ms" : ", no microphone stamp"); }
 
     @Override public void cameraFrame(Image img, int rotation, boolean mirror, long timeMs) {
@@ -58,6 +59,22 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     // Timing for the status line (0.40): how long the face and body models take per picture, the longest gap between pictures, and how much later
     // the app received the picture than the camera took it. Pictures went missing on the owner's phone (gaps of 400 ms at 6 a second).
     private long detectSum, detectN, detectMax, lastFrameMs = -1, maxGapMs;
+
+    // ---- the mouth between pictures (0.42, MouthTrack) ----
+    static volatile boolean mouthTrack = true;
+    private final long[] mouthT = new long[64]; private final float[] mouthR = new float[64];
+    private int mouthN; private long prevPicMs = -1, lastMouthMs = -1, mouthSum, mouthCount, mouthBytes, mouthSent; private float prevPicR = Float.NaN;
+    /** A camera frame between two pictures: the mouth opening from the face model alone. */
+    void mouthFrame(Image img, int rotation, boolean mirror, long timeMs) {
+        if (!mouthTrack || prevPicMs < 0 || timeMs <= prevPicMs || timeMs - lastMouthMs < 30 || mouthN >= mouthT.length) return;
+        long d0 = System.nanoTime();
+        float[] f;
+        try { f = marks.faceOnly(img, rotation, mirror, timeMs); } catch (Throwable e) { f = null; }
+        mouthSum += (System.nanoTime() - d0) / 1_000_000; mouthCount++;
+        lastMouthMs = timeMs;
+        float r = MouthTrack.ratio(f);
+        if (!Float.isNaN(r)) { mouthT[mouthN] = timeMs; mouthR[mouthN++] = r; }
+    }
 
     @Override public void encode(byte[] i420, long timeMs) throws java.io.IOException {
         if (forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue) {
@@ -87,6 +104,12 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         sink.video(FrvWriter.POINTS, timeMs, b);
         pointsBytes += b.length; pictures++;
         float[] fp = last.face != null ? PuppetDraw.unitsToPixels(units, 0, PuppetDraw.FACE, true, w) : null;   // placed by the points just sent, as the player will decode them
+        float picR = MouthTrack.ratio(fp);
+        if (timeMs != lastKeyMs) {                                            // the mouth since the picture before (a key starts afresh: the player does not look across it)
+            byte[] mt = MouthTrack.encode(prevPicMs, prevPicR, timeMs, picR, mouthT, mouthR, mouthN);
+            if (mt != null) { sink.video(FrvWriter.MOUTH, timeMs, mt); mouthBytes += mt.length; mouthSent += mt.length / 2; }
+        }
+        prevPicMs = timeMs; prevPicR = picR; mouthN = 0;
         if (faceDue) {
             faceDue = false;
             byte[] f = fp != null ? album.key(last.rgba, last.ow, last.oh, fp, w, h) : null;

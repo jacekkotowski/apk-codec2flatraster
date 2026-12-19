@@ -2,7 +2,9 @@
 
 Android app that records low-frame-rate video made flat on purpose (few solid colours, hard edges) so it needs very few bits, together with a DRED voice track (the neural speech coder in Opus). Built so the same packets can later be sent over a narrow link such as HF radio. Everything is stored in one `.frv` file; the app can also save a normal `.mp4`.
 
-Current version: 0.41. New in it (built and tested on a computer; **not run on a phone**): the picture rate you set is the rate you get (6 pictures a second came as 5 because a picture waited for the camera's next frame; now each picture is the frame nearest its due time), and each picture is timed at the middle of its exposure, not its start (0.40 on the phone: lips in step with the voice, the picture 0 to 40 ms early).
+Current version: 0.42. New in it (built and tested on a computer; **not run on a phone**): **Mouth between pictures** (Puppet, setting on by default): the camera runs at 25 frames a second and the face model alone measures the mouth on the frames between pictures; only what the pictures can't tell is sent (a p, b or m shutting the lips between two pictures), about 15 bytes a second on a talking-head clip, and the player opens and shuts the lips to it, drawing 25 pictures a second. Also: colour areas no longer break up into small patches as time passes without new colours: the filter remembers the cleaned picture, not its raw decisions (small specks 26 to 43% fewer on two real clips; borders follow moving things as before).
+
+0.41 brought (built and tested on a computer; **not run on a phone**): the picture rate you set is the rate you get (6 pictures a second came as 5 because a picture waited for the camera's next frame; now each picture is the frame nearest its due time), and each picture is timed at the middle of its exposure, not its start (0.40 on the phone: lips in step with the voice, the picture 0 to 40 ms early).
 
 0.40 brought (built and tested on a computer; **not run on a phone**): lips in time with the voice. Measured on the owner's Puppet recording of "ma ma ma, pa pa pa, ta ta ta": every lip closure fits only if the picture is 100 to 135 ms later than the sound. Three causes, all fixed at the source: the camera picture now carries the moment the sensor took it, not the moment the app received it; the voice carries the moment the microphone captured its first sample, not when the microphone was asked to start; and the player shows each picture with the sound the speaker is playing at that moment (its delay, larger with Bluetooth, is included). The camera also runs at least twice as fast as the picture rate, so 6 pictures a second come every 167 ms and not every 200 ms on a slow frame grid. While recording Puppet, the status line shows how long the face models take, the longest gap between pictures and the camera delay.
 
@@ -10,7 +12,7 @@ Current version: 0.41. New in it (built and tested on a computer; **not run on a
 
 ## Download
 
-[`dist/FlatRaster-0.41.apk`](dist/FlatRaster-0.41.apk), signed with the project key, installs over earlier versions.
+[`dist/FlatRaster-0.42.apk`](dist/FlatRaster-0.42.apk), signed with the project key, installs over earlier versions.
 
 ## How it works
 
