@@ -50,7 +50,9 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
             + ", camera delay " + CameraSource.lastLagMs + " ms" + (AudioCapture.micShiftMs != Long.MIN_VALUE ? ", microphone stamp " + AudioCapture.micShiftMs + " ms" : ", no microphone stamp"); }
 
     @Override public void cameraFrame(Image img, int rotation, boolean mirror, long timeMs) {
-        turnDue = turnKeys && lastKeyMs >= 0 && timeMs - lastKeyMs >= Math.max(TURN_GAP_MS, keyMs / 4) && PuppetDraw.keyNeeded(inPixels(keyFace), inPixels(last.face));
+        turnDue = turnKeys && lastKeyMs >= 0 && timeMs - lastKeyMs >= Math.max(sketch ? 2 * TURN_GAP_MS : TURN_GAP_MS, keyMs / 4)
+                && (sketch ? PuppetDraw.keyNeeded(inPixels(keyFace), inPixels(last.face), PuppetDraw.STRETCH_KEY_SKETCH, PuppetDraw.SCALE_KEY_SKETCH)
+                           : PuppetDraw.keyNeeded(inPixels(keyFace), inPixels(last.face)));
         boolean keyDue = forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue;      // the person mask is only needed for a key picture
         long d0 = System.nanoTime();
         try { last = marks.detect(img, rotation, mirror, timeMs, keyDue); pointsNote = "points ok"; }

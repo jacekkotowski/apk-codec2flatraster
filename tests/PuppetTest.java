@@ -252,7 +252,7 @@ public class PuppetTest {
                 for (int i = 0; i < w * h; i++) if (fr[0][i] != fr[1][i]) { if (inkMask[i] != 0) personHit++; else if ((fr[1][i] & 255) < (fr[0][i] & 255)) darker++; }
                 PuppetDraw.lines = keepLines;
                 check(darker > 150 && personHit == 0, "ink: the player darkens the lines into the room (" + darker + " pixels) and never into the person (" + personHit + ")");
-                check(Ink.scale(160, 120) == 1 && Ink.scale(320, 240) == 2 && Ink.scale(480, 360) == 3 && Ink.scale(360, 480) == 3, "ink: the line map's long side is at most 160 pixels");
+                check(Ink.scale(160, 120) == 1 && Ink.scale(320, 240) == 1 && Ink.scale(480, 360) == 2 && Ink.scale(360, 480) == 2, "ink: the line map's long side is at most 320 pixels (0.46.1)");
             }
             check(PuppetDraw.lipGain == 1.3f && PuppetPlayback.calmPoints, "defaults: lip gain 1.3, calm points on");
         }

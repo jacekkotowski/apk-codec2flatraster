@@ -9,7 +9,7 @@ public class SketchRun {
         FrvReader r = new FrvReader(new File(a[0]));
         File out = new File(a[1]); out.mkdirs();
         int fps = Integer.parseInt(a[2]), n = 0;
-        PuppetPlayback.sketch = true;
+        PuppetPlayback.sketch = true; Sketch.plain = Integer.getInteger("plain", 0);
         PuppetPlayback pb = new PuppetPlayback(r);
         long tf = 0;
         for (long ms = 0; ms <= r.durationMs(); ms += 1000 / fps) {

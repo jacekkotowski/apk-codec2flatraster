@@ -6,13 +6,15 @@ package pl.flatraster;
  *  camera movement, the cross-fade and the smooth enlarging carry them with no drawing of their own. */
 final class Ink {
     /** A fresh line map over this many bytes drops its shorter fragments until it fits (a busy room; the change from the last key is usually far less). */
-    static final int MAX_BYTES = 400;
+    static final int MAX_BYTES = 800;          // 0.46.1: 400 before; lines are the room's only shapes in Sketch (PLAN.md "Room lines for Sketch")
+    /** The byte cap and the map's long side in use (MAX_BYTES and 160 unless a measurement changes them). */
+    static int maxBytes = MAX_BYTES, mapLong = 320;
     /** Line pixels keep this much of their colour, in 1/256. */
     static final int DARK = 115;
 
     /** The line map is the picture's size divided by the smallest whole number that brings its long side to 160 pixels or less (where it was
      *  measured; 0.43 halved, so 360 x 480 got 90 x 120 and lost most lines). */
-    static int scale(int w, int h) { return Math.max(1, (Math.max(w, h) + 159) / 160); }
+    static int scale(int w, int h) { return Math.max(1, (Math.max(w, h) + mapLong - 1) / mapLong); }
 
     final int w, h, s, mw, mh;
     private final byte[] prev;
@@ -28,7 +30,7 @@ final class Ink {
         byte[] m = new byte[mw * mh];
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (mask[y * w + x] != 0) m[(y / s) * mw + x / s] = 1;
         byte[] out = new byte[mw * mh * 2 + 64];
-        int r = Exact.encodeInk(rgba, ow, oh, m, mw, mh, prev, have, guess(cam, gw, mw, have), MAX_BYTES, out);
+        int r = Exact.encodeInk(rgba, ow, oh, m, mw, mh, prev, have, guess(cam, gw, mw, have), maxBytes, out);
         if (r < 0) { have = false; return null; }
         have = true;
         return java.util.Arrays.copyOf(out, r);

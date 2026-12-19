@@ -90,23 +90,35 @@ final class PuppetPlayback implements java.io.Closeable {
         for (int i = 0; i < segs.size(); i++) if (segs.get(i).t <= ms) k = i;
         if (k < 0) return null;
         boolean sk = sketch;
-        int[] now = render(segs.get(k), ms, sk);
+        if (sk) {                                                             // Sketch: the washes cross-fade, the lines are drawn once (0.46.1)
+            Seg cur = segs.get(k), was = k > 0 && ms - cur.t < FADE_MS ? segs.get(k - 1) : null;
+            float[][] p = pose(cur, ms), q = was != null ? pose(was, ms) : null;
+            outW = Sketch.outW(w, h); outH = Sketch.outH(w, h);
+            return Sketch.frame(sketchKey(cur), p[0], p[2], was != null ? sketchKey(was) : null, q != null ? q[2] : null, (int) (256 * (ms - cur.t) / FADE_MS), w, h);
+        }
+        int[] now = render(segs.get(k), ms);
         long into = ms - segs.get(k).t;
         if (k > 0 && into < FADE_MS) {                                        // the previous key picture goes on moving while the new one fades in
-            int[] old = render(segs.get(k - 1), ms, sk);
+            int[] old = render(segs.get(k - 1), ms);
             int a = (int) (256 * into / FADE_MS);
             for (int i = 0; i < now.length; i++) now[i] = mix(old[i], now[i], a);
         }
-        outW = sk ? Sketch.outW(w, h) : w; outH = sk ? Sketch.outH(w, h) : h;
+        outW = w; outH = h;
         return now;
     }
 
-    private int[] render(Seg s, long ms, boolean sk) {
+    private Sketch.Key sketchKey(Seg s) {                                      // once per key, when first shown
+        if (s.sketch == null) s.sketch = Sketch.key(s.px, s.mask, w, h, s.refFace, s.ink, s.inkMw, s.inkS);
+        return s.sketch;
+    }
+
+    /** Face, body and camera movement of this key's pictures at this time: between two pictures halfway by time, the lips from the mouth
+     *  track; all null before the key's first picture. */
+    private float[][] pose(Seg s, long ms) {
         Pic a = null, b = null;
         for (Pic p : s.pics) { if (p.t <= ms) a = p; else { b = p; break; } }
         if (a == null) a = b;
-        if (sk && s.sketch == null) s.sketch = Sketch.key(s.px, s.mask, w, h, s.refFace, s.ink, s.inkMw, s.inkS);   // once per key, when first shown
-        if (a == null) return sk ? Sketch.frame(s.sketch, null, null, w, h) : PuppetDraw.draw(s.px, w, h, null, null);
+        if (a == null) return new float[3][];
         float[] face = a.face, body = a.body, cam = a.cam;
         if (b != null && b != a && b.t > a.t) {                               // between two recorded pictures: halfway by time
             float f = (float) (ms - a.t) / (b.t - a.t);
@@ -115,7 +127,13 @@ final class PuppetPlayback implements java.io.Closeable {
             if (useMouth && b.mouth != null && face != null && a.face != null && b.face != null)   // the lips between the pictures, as measured (0.42)
                 face = MouthTrack.apply(face, MouthTrack.at(ms, a.t, MouthTrack.ratio(a.face), b.t, MouthTrack.ratio(b.face), b.mouth));
         }
-        if (sk) return Sketch.frame(s.sketch, face, cam, w, h);
+        return new float[][]{face, body, cam};
+    }
+
+    private int[] render(Seg s, long ms) {
+        float[][] p = pose(s, ms);
+        if (p[0] == null && p[1] == null && p[2] == null) return PuppetDraw.draw(s.px, w, h, null, null);
+        float[] face = p[0], body = p[1], cam = p[2];
         int[] px = s.px; float[] ref = s.refFace;
         int[] base = PuppetDraw.move(px, w, h, cam);                          // the background follows the camera (shift, turn, zoom); the person is moved by the points
         float[] rf = PuppetDraw.movePoints(ref, w, h, cam), rb = PuppetDraw.movePoints(s.refBody, w, h, cam);

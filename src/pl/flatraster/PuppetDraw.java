@@ -255,9 +255,14 @@ final class PuppetDraw {
         return aa < 1e-9 ? -1 : Math.hypot(sr, si) / aa;
     }
     /** Whether the face in cur has turned, bent or changed size too far from the key's ref for the warp: time for a key picture. */
-    static boolean keyNeeded(float[] ref, float[] cur) {
+    static boolean keyNeeded(float[] ref, float[] cur) { return keyNeeded(ref, cur, STRETCH_KEY, SCALE_KEY); }
+
+    /** Sketch (0.46.1) follows the head's turn, size and place by itself; it needs a key only when the face has changed much more. */
+    static final double STRETCH_KEY_SKETCH = 0.25, SCALE_KEY_SKETCH = 1.5;
+
+    static boolean keyNeeded(float[] ref, float[] cur, double maxStretch, double maxScale) {
         double sc = faceScale(ref, cur);
-        return stretch(ref, cur) > STRETCH_KEY || (sc > 0 && (sc > SCALE_KEY || sc < 1 / SCALE_KEY));
+        return stretch(ref, cur) > maxStretch || (sc > 0 && (sc > maxScale || sc < 1 / maxScale));
     }
 
     static double stretch(float[] ref, float[] cur) {

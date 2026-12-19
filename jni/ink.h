@@ -19,9 +19,16 @@
 #include "flatcode.h"
 #include "flatmove.h"
 
-#define INK_LEN 8
+#ifndef INK_LEN
+#define INK_LEN 5
+#endif
 #define INK_HI 160      /* the high threshold's ceiling (as measured) and its floor; the low threshold is half the high one */
+#ifndef INK_HI_MIN
 #define INK_HI_MIN 40
+#endif
+#ifndef INK_HI_K10
+#define INK_HI_K10 14     /* the high threshold is INK_HI_K10 / 10 times the room's 90th percentile edge strength */
+#endif
 
 static const uint8_t INK_PAL[6] = {0, 0, 0, 255, 255, 255};
 
@@ -72,7 +79,7 @@ static inline void ink_canny(const uint8_t *g, uint8_t *e, int w, int h, const u
     int hist[1021] = {0}, cnt = 0;                                    /* the room's 90th percentile edge strength sets the thresholds */
     for (size_t i = 0; i < n; i++) if (!room || room[i]) { hist[mag[i] > 1020 ? 1020 : mag[i]]++; cnt++; }
     int p90 = 0; for (int acc = 0; p90 < 1020 && acc + hist[p90] < cnt * 9 / 10; p90++) acc += hist[p90];
-    int hi = 2 * p90; hi = hi < INK_HI_MIN ? INK_HI_MIN : hi > INK_HI ? INK_HI : hi; int lo = hi / 2;
+    int hi = INK_HI_K10 * p90 / 10; hi = hi < INK_HI_MIN ? INK_HI_MIN : hi > INK_HI ? INK_HI : hi; int lo = hi / 2;
     memset(e, 0, n);                                                  /* 0 none, 1 weak, 2 strong, after thinning to the ridge */
     const float T1 = 0.41421356f, T2 = 2.41421356f;                   /* tan 22.5 and 67.5 degrees */
     for (int y = 1; y < h - 1; y++) for (int x = 1; x < w - 1; x++) {
