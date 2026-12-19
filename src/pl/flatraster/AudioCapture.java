@@ -39,13 +39,14 @@ final class AudioCapture {
             android.media.AudioDeviceInfo rd = rec.getRoutedDevice();
             String rn = rd == null ? null : MicRoute.micName(rd); routed = rn == null ? "" : rn;
             long silentChunks = 0; boolean warned = false, clipWarned = false;
-            long offsetMs = Math.max(0, (System.nanoTime() - startNs) / 1_000_000); // the microphone opens a little after the camera
-            VoicePackets vp = new VoicePackets(vb, skip, offsetMs, sink::audio);
+            long guessMs = Math.max(0, (System.nanoTime() - startNs) / 1_000_000); // the microphone opens a little after the camera
+            VoicePackets vp = null;
             short[] pcm = new short[n];
             while (running) {
                 int got = 0;
                 while (got < n && running) { int r = rec.read(pcm, got, n - got); if (r < 0) throw new IllegalStateException("read error " + r); got += r; }
                 if (got < n) break;
+                if (vp == null) vp = new VoicePackets(vb, skip, firstSampleMs(rec, fs, startNs, guessMs), sink::audio);
                 boolean allZero = true; for (short v : pcm) if (Math.abs(v) > 1) { allZero = false; break; }
                 if (allZero) { if (!warned && ++silentChunks * VoiceBridge.CHUNK_MS > 3000) { warned = true; notice = "No sound from this microphone. Try another one, or switch the headset off and on."; } } else silentChunks = 0;
                 if (sampleReq) { sampleReq = false; vb.startNoiseSample(); sampling = true; }
@@ -56,7 +57,7 @@ final class AudioCapture {
                 if (vb.inputClipped() && !clipWarned) { clipWarned = true; notice = "The microphone itself is overloading before the app receives the sound. Move it further away or try another audio source."; }
                 quiet = vp.quiet; gain = (float) vb.gain(); vad = (float) vb.voiceMeter();
             }
-            vp.finish();
+            if (vp != null) vp.finish();
         } catch (Exception e) {
             error = "Sound recording stopped: " + e.getMessage();
         } finally {
@@ -65,6 +66,22 @@ final class AudioCapture {
             if (vb != null) vb.close();
             level = 0; sampling = false;
         }
+    }
+
+    /** When the first sample was heard, in ms on the recording's clock (0.40): from the microphone's own time stamp (a sample number and the
+     *  System.nanoTime moment it was captured), not from when startRecording returned, which is before the microphone delivers anything. A time
+     *  that can't be right (more than a second from the guess) falls back to the guess. */
+    static volatile long micShiftMs = Long.MIN_VALUE;   // stamp minus guess, for the status line
+    private static long firstSampleMs(AudioRecord rec, int fs, long startNs, long guessMs) {
+        try {
+            android.media.AudioTimestamp ts = new android.media.AudioTimestamp();
+            if (rec.getTimestamp(ts, android.media.AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
+                long ms = (ts.nanoTime - ts.framePosition * 1_000_000_000L / fs - startNs) / 1_000_000;
+                if (ms >= 0 && Math.abs(ms - guessMs) < 1000) { micShiftMs = ms - guessMs; return ms; }
+            }
+        } catch (Exception ignored) {}
+        micShiftMs = Long.MIN_VALUE;
+        return guessMs;
     }
 
     /** Stops and waits until the last packet is written. */

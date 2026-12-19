@@ -561,11 +561,13 @@ public class MainActivity extends Activity implements CameraSource.Listener {
                 }
                 int m = VoiceBridge.levelOf(o.optString("voice", ""));
                 if (m >= 0) voiceQ = m;
+                double oldFps = fps;
                 fps = Math.max(0.2, Math.min(15, o.optDouble("fps", fps)));
-                final boolean f = o.optBoolean("front", front);
+                final boolean f = o.optBoolean("front", front), rate = fps != oldFps && !recording;   // the camera's speed is chosen from the picture rate when it opens (0.40)
                 runOnUiThread(() -> {
                     if (camera != null) camera.setFps(fps);
-                    if (f != front) { front = f; if (camera != null) startCamera(); }
+                    boolean turn = f != front; front = f;
+                    if (camera != null && (turn || rate)) startCamera();
                 });
             } catch (Exception ignored) {}
         }

@@ -41,6 +41,8 @@ final class CameraSource {
     private volatile double fps = 2;
     private volatile int deviceDegrees;
     private long lastNs;
+    /** The sensor's clock: 1 for elapsedRealtimeNanos (SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME), 0 unknown (in practice the same clock as System.nanoTime). */
+    private int tsSource;
     private int sensorDegrees;
     private boolean front;
     private volatile boolean closed;
@@ -98,9 +100,18 @@ final class CameraSource {
                 final boolean useFace = faceSupported = canFace && active != null;
                 reader.setOnImageAvailableListener(this::onImage, handler);
                 // Lowest frame rate range the camera offers: longer exposures, less noise, less power.
+                // 0.40: but never slower than twice the picture rate, so each picture is taken within half a picture of when it is due. At the lowest range
+                // (often 10 or 15 a second, less in dim light) 6 pictures a second came every 200 ms on a frame grid, up to 100 ms old.
                 Range<Integer>[] ranges = ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
                 Range<Integer> low = null;
                 if (ranges != null) for (Range<Integer> r : ranges) if (low == null || r.getUpper() < low.getUpper() || (r.getUpper().equals(low.getUpper()) && r.getLower() < low.getLower())) low = r;
+                if (ranges != null && low != null && low.getLower() < 2 * fps) {
+                    Range<Integer> fast = null;
+                    for (Range<Integer> r : ranges) if (r.getLower() >= 2 * fps && (fast == null || r.getUpper() < fast.getUpper() || (r.getUpper().equals(fast.getUpper()) && r.getLower() < fast.getLower()))) fast = r;
+                    if (fast != null) low = fast;
+                }
+                Integer tss = ch.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE);
+                tsSource = tss == null ? 0 : tss;
                 final Range<Integer> fpsRange = low;
                 cm.openCamera(pick, new CameraDevice.StateCallback() {
                     @Override public void onOpened(CameraDevice d) {
@@ -146,10 +157,22 @@ final class CameraSource {
                 return;
             }
             lastNs = now;
-            listener.frame(img, rot, false, now, faces, faceRect); // front camera is not mirrored: the recording shows the scene as it is
+            listener.frame(img, rot, false, takenNs(img, now), faces, faceRect); // front camera is not mirrored: the recording shows the scene as it is
         } catch (IllegalStateException ignored) {
         } finally { if (img != null) img.close(); }
     }
+
+    /** When the picture was taken, on the System.nanoTime clock (0.40): the sensor's own time stamp (start of exposure), not the time the app
+     *  receives the picture, which on the owner's phone was about 120 ms later than the sound. A time that can't be right (in the future, or more than
+     *  half a second old) falls back to the time received. */
+    private long takenNs(Image img, long now) {
+        long t = img.getTimestamp();
+        if (tsSource == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME) t -= android.os.SystemClock.elapsedRealtimeNanos() - System.nanoTime();
+        boolean ok = t <= now && now - t < 500_000_000L;
+        lastLagMs = ok ? (now - t) / 1_000_000 : -1;
+        return ok ? t : now;
+    }
+    static volatile long lastLagMs;   // received minus taken, for the status line
 
     /** Freezes exposure and white balance as they are now, or lets them follow the light again. With them frozen the
      *  colours of a still scene stop wandering, so the palette keeps fitting and borders stay put. */

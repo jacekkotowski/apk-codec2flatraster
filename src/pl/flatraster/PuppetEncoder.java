@@ -41,14 +41,23 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     }
 
     @Override public int codec() { return FrvWriter.PUPPET; }
-    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + faceNote + ", " + albumNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found"); }
+    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + faceNote + ", " + albumNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
+            + (detectN > 0 ? ", points take " + detectSum / detectN + " ms (longest " + detectMax + "), longest gap " + maxGapMs + " ms" : "")
+            + ", camera delay " + CameraSource.lastLagMs + " ms" + (AudioCapture.micShiftMs != Long.MIN_VALUE ? ", microphone stamp " + AudioCapture.micShiftMs + " ms" : ", no microphone stamp"); }
 
     @Override public void cameraFrame(Image img, int rotation, boolean mirror, long timeMs) {
         turnDue = turnKeys && lastKeyMs >= 0 && timeMs - lastKeyMs >= Math.max(TURN_GAP_MS, keyMs / 4) && PuppetDraw.stretch(inPixels(keyFace), inPixels(last.face)) > PuppetDraw.STRETCH_KEY;
         boolean keyDue = forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue;      // the person mask is only needed for a key picture
+        long d0 = System.nanoTime();
         try { last = marks.detect(img, rotation, mirror, timeMs, keyDue); pointsNote = "points ok"; }
         catch (Throwable e) { last = new Landmarks.Result(); pointsNote = "POINTS FAILED: " + e; }   // a frame the models fail on counts as "nobody found", and the status line says why
+        long ms = (System.nanoTime() - d0) / 1_000_000; detectSum += ms; detectN++; detectMax = Math.max(detectMax, ms);
+        if (lastFrameMs >= 0 && timeMs - lastFrameMs > maxGapMs) maxGapMs = timeMs - lastFrameMs;
+        lastFrameMs = timeMs;
     }
+    // Timing for the status line (0.40): how long the face and body models take per picture, the longest gap between pictures, and how much later
+    // the app received the picture than the camera took it. Pictures went missing on the owner's phone (gaps of 400 ms at 6 a second).
+    private long detectSum, detectN, detectMax, lastFrameMs = -1, maxGapMs;
 
     @Override public void encode(byte[] i420, long timeMs) throws java.io.IOException {
         if (forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue) {

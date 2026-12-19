@@ -116,10 +116,28 @@ final class Player {
 
     /** Shows the Puppet picture for this moment and returns when the next one is due (12 a second). */
     private long puppetTick(PuppetPlayback pb, View view, FrvReader r, long nowMs) {
-        int[] f = pb.frameAt(nowMs);
+        int[] f = pb.frameAt(heardMs(nowMs));
         if (f != null) view.picture(f, r.width, r.height, 0);
         return nowMs + 1000 / PuppetPlayback.FPS;
     }
+
+    /** The moment of the recording the speaker is sounding now (0.40), so the lips are shown with the sound that is heard, not the sound that was
+     *  written: between the two lie the decoding, the track's buffer and the phone's own output delay (more with Bluetooth). From the track's time
+     *  stamp: a sample number and when it left the speaker; sample k of the track is the recording's time k / 16 ms (AudioPlan starts at 0).
+     *  Without a usable stamp (no sound, not started, ended long ago), the player's own clock. */
+    private volatile AudioTrack liveTrack;
+    private final android.media.AudioTimestamp ats = new android.media.AudioTimestamp();
+    private long heardMs(long clockMs) {
+        AudioTrack t = liveTrack;
+        try {
+            if (t != null && t.getTimestamp(ats)) {
+                long ms = (ats.framePosition * 1000L + (System.nanoTime() - ats.nanoTime) * AudioPlan.FS / 1_000_000L) / AudioPlan.FS;
+                if (ms >= 0 && Math.abs(ms - clockMs) < 1000) { soundLagMs = clockMs - ms; return ms; }
+            }
+        } catch (Exception ignored) {}
+        return clockMs;
+    }
+    static volatile long soundLagMs;
 
     /** Plays the voice: silence for the gaps, each block decoded as it is needed. A block decodes in about 30 ms on a computer. */
     private void sound(List<AudioPlan.Item> plan) {
@@ -129,7 +147,7 @@ final class Player {
                     .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                     .setAudioFormat(new AudioFormat.Builder().setSampleRate(AudioPlan.FS).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                     .setBufferSizeInBytes(AudioPlan.FS * 2 * 2).setTransferMode(AudioTrack.MODE_STREAM).build();
-            track.play();
+            track.play(); liveTrack = track;
             short[] zero = new short[AudioPlan.FS / 10]; long written = 0;
             for (AudioPlan.Item it : plan) {
                 for (long left = it.silence; left > 0 && (running && !soundStop); ) { int k = (int) Math.min(zero.length, left); write(track, zero, k); left -= k; }
@@ -144,7 +162,7 @@ final class Player {
             }
         } catch (InterruptedException ignored) {
         } catch (Exception e) { /* sound is lost, pictures go on */ }
-        finally { if (track != null) { try { track.pause(); track.flush(); } catch (Exception ignored) {} track.release(); } }
+        finally { liveTrack = null; if (track != null) { try { track.pause(); track.flush(); } catch (Exception ignored) {} track.release(); } }
     }
     private void write(AudioTrack t, short[] b, int n) { for (int o = 0; o < n && (running && !soundStop); ) { int w = t.write(b, o, n - o); if (w < 0) return; o += w; } }
 
