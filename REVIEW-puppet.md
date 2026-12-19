@@ -1,5 +1,7 @@
 # Puppet: systematic review (2026-12-19, at 0.44)
 
+**Added at 0.45:** the key picture sent the head at full detail and the face picture was then pasted over it, so at 360 x 480 about a third of every key was sent twice. 0.45 leaves out what the face picture covers (measured on the owner's recordings: keys 29 to 34% smaller at 360 x 480, 27% at 160 x 120; `tools/body/`). Coding the body coarser on its own saves only 15 to 30% even at its most extreme, and failed the rule set beforehand (PLAN.md).
+
 The owner's goals: low bit rate (short wave later), not too spooky, a recognisable face, a speaking face, recognisable shapes, variable
 resolution, vector-like lines (ink, or iso lines on a map) and a watercolour wash in few colours. This file checks every part against them,
 says what is measured, what was seen on the phone and what is only computer-tested, and what to do next. Measurements and history: `PLAN.md`.
@@ -45,7 +47,7 @@ Verdicts: **keep** (works, earns its bytes), **fix** (works, a known flaw), **me
 | 2.13 | Player: puppet lines over the face (faint trace by default) | 0.28, 0.36 | Not asked about since 0.36 | ask: lines on a face can look spooky; is "None" the better default? |
 | 2.14 | Face album: a face picture for each new expression | 0.32 | No gain measured on two clips; off by default since | **removed in 0.44** (class, player code, setting, tests, tool; about 250 lines) |
 | 2.15 | "Still pictures: skip" in Puppet | 0.17 | A skipped picture also skipped its points: the lips would freeze when the colours barely change | **removed for Puppet in 0.44** (the setting acts only on the other formats) |
-| 2.16 | Filter settings with no effect in Puppet (still, repeating movement, hold face, faces, new colours, previous colour) | various | Do nothing for Puppet's key-only use | **hidden when Puppet is chosen** (0.44) |
+| 2.16 | Filter settings with no effect in Puppet (still, repeating movement, hold face, faces, new colours, previous colour) | various | Do nothing for Puppet's key-only use | **hidden when Puppet is chosen** (0.44); "faces" was still in force while hidden and showed as a big rectangle: **off in Puppet in 0.45** |
 
 Code: no method is left unused (checked by a scan); what made the code heavy was features, not dead code. The other video formats (H.264,
 HEVC, AV1, Exact) share the filter and the screen; whether to keep them is the owner's decision. Puppet is the low bit rate path.

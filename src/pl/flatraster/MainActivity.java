@@ -260,8 +260,8 @@ public class MainActivity extends Activity implements CameraSource.Listener {
             if (flat == 0) return;
             // New colours every palSec seconds. The first frame of the new palette is a full key picture, since every colour changes.
             if (palSec > 0 && lastPalNs != 0 && timeNs - lastPalNs >= palSec * 1_000_000_000L) Flat.reset(flat);
-            // Faces: full colours inside the boxes, fewer colours everywhere else.
-            int focus = focusLvl, nFaces = focus > 0 && faces != null ? faces.length / 4 : 0;
+            // Faces: full colours inside the boxes, fewer colours everywhere else. Off in Puppet (0.45): its setting is hidden there, and the box showed as a big rectangle.
+            int focus = wantCodec == FrvWriter.PUPPET ? 0 : focusLvl, nFaces = focus > 0 && faces != null ? faces.length / 4 : 0;
             Image.Plane[] p = img.getPlanes();
             if (holdOn()) { // the box is made in the filter and follows the window; everything outside it is one flat colour
                 Flat.setFocus(flat, faces, 0, holdSeen || faceRect != null ? 3 : 0);

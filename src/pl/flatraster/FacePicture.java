@@ -76,26 +76,34 @@ final class FacePicture {
     // ---- sender ----------------------------------------------------------------------------------------------------------------------------
 
     /** A face picture as built: the packet, and the map and palette it codes. pc: the face points in canvas pixels. Outside the head the colour is OUTSIDE (black); no colour of the head is exactly black, so the player can tell them apart. */
-    static final class Built { byte[] packet; byte[] lab; byte[] pal; int k, ed, cw, ch; float[] pc; }
+    static final class Built { byte[] packet; byte[] lab; byte[] pal; int k, ed, cw, ch; float[] pc; double[] m; }
     static final int OUTSIDE = 0xff000000;
 
     /** The FACE packet: one byte, the shape (SHAPE), then the canvas as an Exact key picture. rgba: the frame the models saw (ow x oh, the picture's view);
      *  face: the face points in picture pixels as the receiver will decode them; w, h: the picture's size. Null if there is no face to send. */
     static byte[] make(byte[] rgba, int ow, int oh, float[] face, int w, int h) { Built b = build(rgba, ow, oh, face, w, h); return b == null ? null : b.packet; }
 
-    static Built build(byte[] rgba, int ow, int oh, float[] face, int w, int h) { return build(rgba, ow, oh, face, w, h, SHAPE); }
-    /** shape: SHAPE, or ED for the canvas of 0.31 and 0.32 (tests). */
-    static Built build(byte[] rgba, int ow, int oh, float[] face, int w, int h, int shape) {
+    static Built build(byte[] rgba, int ow, int oh, float[] face, int w, int h) { return build(rgba, ow, oh, face, w, h, SHAPE, null); }
+    /** shape: SHAPE, or ED for the canvas of 0.31 and 0.32 (tests). person: the key's person mask (w x h, may be null): since 0.45 the head
+     *  outline is cut to it, so the guessed top of the head never pastes a patch of the room over the room. */
+    static Built build(byte[] rgba, int ow, int oh, float[] face, int w, int h, int shape, byte[] person) {
         if (rgba == null || face == null || face.length < 44) return null;
         int ed = shape, cw = cw(ed), ch = ch(ed);                     // ed here and below: the shape code
         double[] m = toCanvas(face, ed);
         if (m == null) return null;
         boolean[] in = mask(face, m, cw, ch);
+        if (person != null) {
+            double[] inv = toPicture(m);
+            for (int y = 0; y < ch; y++) for (int x = 0; x < cw; x++) {
+                int px = (int) Math.floor(inv[0] * x + inv[1] * y + inv[2] + 0.5), py = (int) Math.floor(inv[3] * x + inv[4] * y + inv[5] + 0.5);
+                if (px < 0 || py < 0 || px >= w || py >= h || person[py * w + px] == 0) in[y * cw + x] = false;
+            }
+        }
         float[] sm = bilateral(canvas(rgba, ow, oh, m, w, h, cw, ch), cw, ch);
         byte[] lab = new byte[cw * ch]; byte[] pal = new byte[3 * (K + 1)];
         int k = quantize(sm, in, cw, ch, K, lab, pal);
         if (k < 1) return null;
-        Built b = new Built(); b.k = k; b.ed = ed; b.cw = cw; b.ch = ch; b.lab = lab; b.pal = java.util.Arrays.copyOf(pal, 3 * (k + 1)); b.pc = mapPoints(face, m);
+        Built b = new Built(); b.k = k; b.ed = ed; b.cw = cw; b.ch = ch; b.lab = lab; b.pal = java.util.Arrays.copyOf(pal, 3 * (k + 1)); b.pc = mapPoints(face, m); b.m = m;
         byte[] coded = Exact.encodeMap(lab, b.pal, k + 1, cw, ch);
         if (coded == null) return null;
         b.packet = new byte[coded.length + 1];
@@ -103,6 +111,16 @@ final class FacePicture {
         return b;
     }
 
+
+    /** The picture pixels (w x h) the face picture covers completely once pasted (0.45): the key picture need not carry their detail. */
+    static boolean[] covers(Built b, int w, int h) {
+        int[] can = new int[b.cw * b.ch], px = new int[w * h];
+        for (int i = 0; i < can.length; i++) can[i] = (b.lab[i] & 255) == b.k ? OUTSIDE : 0xffffffff;
+        pasteCanvas(px, w, h, b.m, can, b.cw, b.ch);
+        boolean[] c = new boolean[w * h];
+        for (int i = 0; i < c.length; i++) c[i] = (px[i] & 255) >= 250;
+        return c;
+    }
 
     /** Points (x, y pairs) mapped by a 2 x 3 map. */
     static float[] mapPoints(float[] p, double[] m) {

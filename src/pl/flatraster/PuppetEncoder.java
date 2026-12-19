@@ -26,6 +26,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     private int turnKeyCount;
     private Landmarks.Result last = new Landmarks.Result();
     private int pointsBytes, keyBytes, faceBytes, pictures;
+    private byte[] facePacket; private int coarseHead;           // the key's face picture, made before the key so the key leaves out what it covers (0.45)
     private boolean faceDue;                                     // a key picture was just sent: its face picture follows the points
     private byte[] keyGrey; private int keyGw, keyGh; private int[] keyBox;      // the key frame's grey picture and the person's box in it (grey pixels), for the background movement
     private volatile String keyNote = "no key picture yet", pointsNote = "no frame yet", faceNote = "no face picture yet";
@@ -106,9 +107,21 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
             if (turnDue && !forceKey && lastKeyMs >= 0 && timeMs - lastKeyMs < keyMs) turnKeyCount++;
             turnDue = false;
             Exact.Coded c = null; byte[] pm = null;
-            if (last.mask != null) { pm = pictureMask(last); c = ex.encodeMasked(flat, pm, PuppetDraw.keyBlock(w)); }   // the person as seen, the background as a coarse colour map
+            facePacket = null; coarseHead = 0;
+            if (last.mask != null) {
+                pm = pictureMask(last); byte[] lev = pm;
+                if (last.face != null) {                                   // the face picture first (0.45): what it covers is not sent twice
+                    int[] fu = new int[PuppetDraw.SIZES[0] * 2]; put(fu, 0, last.face);
+                    FacePicture.Built fb = FacePicture.build(last.rgba, last.ow, last.oh, PuppetDraw.unitsToPixels(fu, 0, PuppetDraw.FACE, true, w), w, h, FacePicture.SHAPE, pm);
+                    if (fb != null) {
+                        facePacket = fb.packet; lev = pm.clone(); boolean[] cv = FacePicture.covers(fb, w, h);
+                        for (int i = 0; i < lev.length; i++) if (cv[i] && lev[i] != 0) { lev[i] = 2; coarseHead++; }
+                    }
+                }
+                c = ex.encodeMasked(flat, lev, PuppetDraw.keyBlock(w));       // the person as seen, the room and what the face picture covers as coarse colour maps
+            }
             if (c == null) pm = null;
-            keyNote = c != null ? "key with cut-out (" + last.maskNote + ")" : "key WITHOUT cut-out: " + last.maskNote;
+            keyNote = c != null ? "key with cut-out (" + last.maskNote + (coarseHead > 0 ? ", face area " + 100 * coarseHead / (w * h) + "% coarse" : "") + ")" : "key WITHOUT cut-out: " + last.maskNote;
             if (c == null) c = ex.encode(flat, true);
             if (c == null) throw new java.io.IOException("the key picture could not be coded");
             sink.video(FrvWriter.KEY, timeMs, c.data);
@@ -141,7 +154,8 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         synchronized (mouthT) { prevPicMs = timeMs; prevPicR = picR; mouthN = 0; }
         if (faceDue) {
             faceDue = false;
-            byte[] f = fp != null ? FacePicture.make(last.rgba, last.ow, last.oh, fp, w, h) : null;
+            byte[] f = facePacket != null ? facePacket : fp != null ? FacePicture.make(last.rgba, last.ow, last.oh, fp, w, h) : null;
+            facePacket = null;
             if (f != null) { sink.video(FrvWriter.FACE, timeMs, f); faceBytes += f.length; faceNote = "face picture " + f.length + " B"; }
             else faceNote = fp == null ? "no face picture (no face)" : "no face picture";
         }

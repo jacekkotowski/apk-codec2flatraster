@@ -341,10 +341,23 @@ public class PuppetTest {
             byte[] fp2 = FacePicture.make(flatFace, fw, fh, fc, w, h); int[] p2 = keyPic.clone(); FacePicture.paste(p2, w, h, fc, fp2);
             int lowest = 255; for (int i = 0; i < p2.length; i++) if (p2[i] != keyPic[i]) lowest = Math.min(lowest, luma(p2[i]));
             check(lowest >= Math.min(128, luma(SKIN)) - 6, "face picture: no dark rim round the pasted face (darkest pasted pixel " + lowest + ")");
-            byte[] old = FacePicture.build(feat, fw, fh, fc, w, h, FacePicture.ED).packet; int[] po = keyPic.clone();
+            byte[] old = FacePicture.build(feat, fw, fh, fc, w, h, FacePicture.ED, null).packet; int[] po = keyPic.clone();
             boolean oldOk = FacePicture.paste(po, w, h, fc, old);
             check(fp[0] == FacePicture.SHAPE && old[0] == FacePicture.ED && oldOk && luma(po[62 * w + 70]) < 90, "face picture: the tall canvas (0.33, " + fp.length + " B) is marked in its first byte; one of 0.31 and 0.32 (" + old.length + " B) still plays");
             int[] blue = new int[w * h]; java.util.Arrays.fill(blue, 0xff2040c0);  // pasted over blue, so the grey above the head shows as pasted too
+            {   // 0.45: the key leaves out what the face picture covers, and the head outline is cut to the person mask
+                FacePicture.Built fb = FacePicture.build(feat, fw, fh, fc, w, h, FacePicture.SHAPE, null);
+                boolean[] cv = FacePicture.covers(fb, w, h); int ncv = 0, diff = 0;
+                int[] noise = keyPic.clone(); for (int i = 0; i < noise.length; i++) if (cv[i]) { ncv++; noise[i] = 0xff000000 | (i * 2654435761L % 0xffffff > 0 ? (int) (i * 2654435761L & 0xffffff) : 1); }
+                int[] a1 = keyPic.clone(), a2 = noise.clone(); FacePicture.pasteCanvas(a1, w, h, fb.m, FacePicture.decode(fb.packet), fb.cw, fb.ch); FacePicture.pasteCanvas(a2, w, h, fb.m, FacePicture.decode(fb.packet), fb.cw, fb.ch);
+                for (int i = 0; i < a1.length; i++) if (a1[i] != a2[i]) diff++;
+                check(ncv > 1500 && diff == 0, "face picture: the " + ncv + " key pixels it covers do not matter once it is pasted (" + diff + " differ when they are noise)");
+                byte[] pmk = new byte[w * h]; for (int yy = 60; yy < h; yy++) for (int xx = 0; xx < w; xx++) pmk[yy * w + xx] = 1;   // the pmk mask ends at y 60
+                FacePicture.Built fcut = FacePicture.build(feat, fw, fh, fc, w, h, FacePicture.SHAPE, pmk);
+                int[] fpc = blue.clone(); FacePicture.pasteCanvas(fpc, w, h, fcut.m, FacePicture.decode(fcut.packet), fcut.cw, fcut.ch); int aboveP = 0;
+                for (int yy = 0; yy < 58; yy++) for (int xx = 0; xx < w; xx++) if (fpc[yy * w + xx] != blue[yy * w + xx]) aboveP++;
+                check(aboveP == 0, "face picture: nothing is pasted outside the person mask (" + aboveP + " pixels above it)");
+            }
             int[] bt = blue.clone(), bOld = blue.clone(); FacePicture.paste(bt, w, h, fc, fp); FacePicture.paste(bOld, w, h, fc, old);
             int tallTop = -1, oldTop = -1;                                // how far up each reaches: brows at 57, the eyes at 62
             for (int yy = h - 1; yy >= 0; yy--) { if (bt[yy * w + 80] != blue[yy * w + 80]) tallTop = yy; if (bOld[yy * w + 80] != blue[yy * w + 80]) oldTop = yy; }

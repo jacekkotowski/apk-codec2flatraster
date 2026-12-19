@@ -54,7 +54,8 @@ JNIEXPORT jint JNICALL X(encode)(JNIEnv *e, jclass c, jlong h, jlong flat, jbool
 
 /* Like encode, always a key picture, but the background (mask 0) is replaced by a coarse colour map: every block x block square of the picture is given
    the most common colour of its background pixels, so the background costs next to nothing and still says what kind of place it is. Person pixels
-   (mask 1) keep the filter's colours. mask: w*h bytes. Returns the length | 1 << 30, or -1. */
+   (mask 1) keep the filter's colours. Pixels the face picture will cover completely (mask 2, since 0.45) get a coarse map of their own: the
+   face picture replaces them, so detail there would be sent twice. mask: w*h bytes. Returns the length | 1 << 30, or -1. */
 JNIEXPORT jint JNICALL X(encodeMasked)(JNIEnv *e, jclass c, jlong h, jlong flat, jbyteArray mask, jint block, jbyteArray out) {
     (void)c;
     Ex *x = (Ex *)(intptr_t)h; Flat *f = (Flat *)(intptr_t)flat;
@@ -70,14 +71,15 @@ JNIEXPORT jint JNICALL X(encodeMasked)(JNIEnv *e, jclass c, jlong h, jlong flat,
     if (lab && m && buf) {
         memcpy(lab, flat_labels(f), n);
         (*e)->GetByteArrayRegion(e, mask, 0, (jsize)n, (jbyte *)m);
+        for (int v = 0; v <= 2; v += 2)                                       /* the room (0), then what the face picture covers (2) */
         for (int by = 0; by < x->h; by += block) for (int bx = 0; bx < x->w; bx += block) {
             int cnt[FLATCODE_MAX_COLORS] = {0}, any = 0;
             for (int y = by; y < by + block && y < x->h; y++) for (int xx = bx; xx < bx + block && xx < x->w; xx++)
-                if (!m[y * x->w + xx]) { int l = lab[y * x->w + xx]; if (l < k) { cnt[l]++; any = 1; } }
+                if (m[y * x->w + xx] == v) { int l = lab[y * x->w + xx]; if (l < k) { cnt[l]++; any = 1; } }
             if (!any) continue;
             int best = 0; for (int i = 1; i < k; i++) if (cnt[i] > cnt[best]) best = i;
             for (int y = by; y < by + block && y < x->h; y++) for (int xx = bx; xx < bx + block && xx < x->w; xx++)
-                if (!m[y * x->w + xx]) lab[y * x->w + xx] = (uint8_t)best;
+                if (m[y * x->w + xx] == v) lab[y * x->w + xx] = (uint8_t)best;
         }
         r = flatcode_encode_key(lab, x->w, x->h, pal, k, buf, cap);
         if (r >= 0) {
