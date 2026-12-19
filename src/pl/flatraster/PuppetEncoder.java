@@ -43,7 +43,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     @Override public int codec() { return FrvWriter.PUPPET; }
     @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + faceNote + ", " + albumNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
             + (detectN > 0 ? ", points take " + detectSum / detectN + " ms (longest " + detectMax + "), longest gap " + maxGapMs + " ms" : "")
-            + (mouthCount > 0 ? ", mouth " + mouthCount + " samples (" + mouthSum / mouthCount + " ms each), " + mouthSent + " sent, " + mouthBytes + " B" : mouthTrack ? ", no mouth samples between pictures" : "")
+            + (mouthCount > 0 ? ", mouth " + mouthCount + " samples (" + mouthSum / mouthCount + " ms each, " + mouthSkipped + " frames left out while busy), " + mouthSent + " sent, " + mouthBytes + " B" : mouthTrack ? ", no mouth samples between pictures" : "")
             + ", camera delay " + CameraSource.lastLagMs + " ms" + (AudioCapture.micShiftMs != Long.MIN_VALUE ? ", microphone stamp " + AudioCapture.micShiftMs + " ms" : ", no microphone stamp"); }
 
     @Override public void cameraFrame(Image img, int rotation, boolean mirror, long timeMs) {
@@ -63,17 +63,32 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     // ---- the mouth between pictures (0.42, MouthTrack) ----
     static volatile boolean mouthTrack = true;
     private final long[] mouthT = new long[64]; private final float[] mouthR = new float[64];
-    private int mouthN; private long prevPicMs = -1, lastMouthMs = -1, mouthSum, mouthCount, mouthBytes, mouthSent; private float prevPicR = Float.NaN;
-    /** A camera frame between two pictures: the mouth opening from the face model alone. */
+    private int mouthN; private volatile long prevPicMs = -1; private long lastMouthMs = -1, mouthSum, mouthCount, mouthBytes, mouthSent; private float prevPicR = Float.NaN;
+    /** A camera frame between two pictures: the mouth opening from the face model alone, on the mouth's own thread (0.42.1). The camera thread
+     *  only copies the frame; if the mouth's thread is still busy with the one before, this frame is left out, so the pictures never wait. */
+    private final java.util.concurrent.ExecutorService mouthThread = java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "mouth"));
+    private final java.util.concurrent.atomic.AtomicBoolean mouthBusy = new java.util.concurrent.atomic.AtomicBoolean();
+    private Landmarks.Frame mouthBuf; private long mouthSkipped;
     void mouthFrame(Image img, int rotation, boolean mirror, long timeMs) {
-        if (!mouthTrack || prevPicMs < 0 || timeMs <= prevPicMs || timeMs - lastMouthMs < 30 || mouthN >= mouthT.length) return;
-        long d0 = System.nanoTime();
-        float[] f;
-        try { f = marks.faceOnly(img, rotation, mirror, timeMs); } catch (Throwable e) { f = null; }
-        mouthSum += (System.nanoTime() - d0) / 1_000_000; mouthCount++;
+        if (!mouthTrack || prevPicMs < 0 || timeMs <= prevPicMs || timeMs - lastMouthMs < 30) return;
+        if (!mouthBusy.compareAndSet(false, true)) { mouthSkipped++; return; }
         lastMouthMs = timeMs;
-        float r = MouthTrack.ratio(f);
-        if (!Float.isNaN(r)) { mouthT[mouthN] = timeMs; mouthR[mouthN++] = r; }
+        final Landmarks.Frame fr;
+        try { fr = mouthBuf = marks.mouthFrame(img, rotation, mirror, timeMs, mouthBuf); } catch (Throwable e) { mouthBusy.set(false); return; }
+        try {
+            mouthThread.execute(() -> {
+                try {
+                    long d0 = System.nanoTime();
+                    float[] f;
+                    try { f = marks.mouthPoints(fr); } catch (Throwable e) { f = null; }
+                    float r = MouthTrack.ratio(f);
+                    synchronized (mouthT) {
+                        mouthSum += (System.nanoTime() - d0) / 1_000_000; mouthCount++;
+                        if (!Float.isNaN(r) && fr.timeMs > prevPicMs && mouthN < mouthT.length) { mouthT[mouthN] = fr.timeMs; mouthR[mouthN++] = r; }   // a sample older than the last picture is too late
+                    }
+                } finally { mouthBusy.set(false); }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) { mouthBusy.set(false); }
     }
 
     @Override public void encode(byte[] i420, long timeMs) throws java.io.IOException {
@@ -106,10 +121,11 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         float[] fp = last.face != null ? PuppetDraw.unitsToPixels(units, 0, PuppetDraw.FACE, true, w) : null;   // placed by the points just sent, as the player will decode them
         float picR = MouthTrack.ratio(fp);
         if (timeMs != lastKeyMs) {                                            // the mouth since the picture before (a key starts afresh: the player does not look across it)
-            byte[] mt = MouthTrack.encode(prevPicMs, prevPicR, timeMs, picR, mouthT, mouthR, mouthN);
+            byte[] mt;
+            synchronized (mouthT) { mt = MouthTrack.encode(prevPicMs, prevPicR, timeMs, picR, mouthT, mouthR, mouthN); }
             if (mt != null) { sink.video(FrvWriter.MOUTH, timeMs, mt); mouthBytes += mt.length; mouthSent += mt.length / 2; }
         }
-        prevPicMs = timeMs; prevPicR = picR; mouthN = 0;
+        synchronized (mouthT) { prevPicMs = timeMs; prevPicR = picR; mouthN = 0; }
         if (faceDue) {
             faceDue = false;
             byte[] f = fp != null ? album.key(last.rgba, last.ow, last.oh, fp, w, h) : null;
@@ -166,5 +182,9 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
      *  carries its own palette and the points do not depend on it, so only the "Full picture every" interval makes key pictures (0.19 and 0.20 sent one
      *  about every 5 s because of this: 4 of the 5 keys in the owner's recordings). */
     @Override public void requestKeyFrame() { }
-    @Override public void close() { marks.close(); points.close(); ex.close(); }
+    @Override public void close() {
+        mouthThread.shutdown();
+        try { mouthThread.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+        marks.closeMouth(); marks.close(); points.close(); ex.close();
+    }
 }

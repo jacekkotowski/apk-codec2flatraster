@@ -74,27 +74,38 @@ final class Landmarks implements java.io.Closeable {
         return r;
     }
 
-    /** The face points alone, in pixels of the frame given to the model (0.42, the mouth between pictures: MouthTrack), or null. No body model,
-     *  no grey picture: only what the mouth needs, on the camera frames between pictures. */
-    private byte[] mouthRgba = new byte[0];
-    float[] faceOnly(Image img, int rotation, boolean mirror, long timeMs) {
+    /** The mouth between pictures (0.42.1, MouthTrack): the frame as the model takes it, made on the camera thread (the Image is only valid there),
+     *  then mouthPoints on the mouth's own thread with a face model of its own, so the pictures never wait for the mouth (in 0.42 they shared the
+     *  camera thread and pictures went missing at 30 camera frames a second). */
+    static final class Frame { byte[] rgba; int w, h; long timeMs; }
+    Frame mouthFrame(Image img, int rotation, boolean mirror, long timeMs, Frame reuse) {
         int sw = img.getWidth(), sh = img.getHeight();
         boolean turned = rotation % 180 != 0;
         int pw = turned ? sh : sw, ph = turned ? sw : sh;
         float s = (float) SIZE / Math.max(pw, ph);
-        int ow = Math.max(2, Math.round(pw * s)), oh = Math.max(2, Math.round(ph * s));
-        if (mouthRgba.length != ow * oh * 4) mouthRgba = new byte[ow * oh * 4];
-        toRgba(img.getPlanes(), sw, sh, rotation, mirror, ow, oh, mouthRgba);
-        ByteBuffer bb = ByteBuffer.allocateDirect(mouthRgba.length); bb.put(mouthRgba); bb.rewind();
-        MPImage mp = new ByteBufferImageBuilder(bb, ow, oh, MPImage.IMAGE_FORMAT_RGBA).build();
-        long ts = Math.max(lastTs + 1, timeMs); lastTs = ts;
-        FaceLandmarkerResult fr = face.detectForVideo(mp, ts);
-        if (fr.faceLandmarks().isEmpty()) return null;
-        List<NormalizedLandmark> l = fr.faceLandmarks().get(0);
+        Frame fr = reuse != null ? reuse : new Frame();
+        fr.w = Math.max(2, Math.round(pw * s)); fr.h = Math.max(2, Math.round(ph * s)); fr.timeMs = timeMs;
+        if (fr.rgba == null || fr.rgba.length != fr.w * fr.h * 4) fr.rgba = new byte[fr.w * fr.h * 4];
+        toRgba(img.getPlanes(), sw, sh, rotation, mirror, fr.w, fr.h, fr.rgba);
+        return fr;
+    }
+    private FaceLandmarker mouthFace; private long mouthTs = -1;
+    /** The face points of a mouth frame, in its pixels, or null. Only on the mouth's thread. */
+    float[] mouthPoints(Frame fr) {
+        if (mouthFace == null) mouthFace = FaceLandmarker.createFromOptions(ctx, FaceLandmarker.FaceLandmarkerOptions.builder()
+                .setBaseOptions(BaseOptions.builder().setModelAssetPath("face_landmarker.task").build())
+                .setRunningMode(RunningMode.VIDEO).setNumFaces(1).build());
+        ByteBuffer bb = ByteBuffer.allocateDirect(fr.rgba.length); bb.put(fr.rgba); bb.rewind();
+        MPImage mp = new ByteBufferImageBuilder(bb, fr.w, fr.h, MPImage.IMAGE_FORMAT_RGBA).build();
+        long ts = Math.max(mouthTs + 1, fr.timeMs); mouthTs = ts;
+        FaceLandmarkerResult res = mouthFace.detectForVideo(mp, ts);
+        if (res.faceLandmarks().isEmpty()) return null;
+        List<NormalizedLandmark> l = res.faceLandmarks().get(0);
         float[] f = new float[FACE_IDX.length * 2];
-        for (int i = 0; i < FACE_IDX.length; i++) { f[2 * i] = l.get(FACE_IDX[i]).x() * ow; f[2 * i + 1] = l.get(FACE_IDX[i]).y() * oh; }
+        for (int i = 0; i < FACE_IDX.length; i++) { f[2 * i] = l.get(FACE_IDX[i]).x() * fr.w; f[2 * i + 1] = l.get(FACE_IDX[i]).y() * fr.h; }
         return f;
     }
+    void closeMouth() { if (mouthFace != null) { mouthFace.close(); mouthFace = null; } }
 
     /** The person mask for this frame, from a second pose model run in IMAGE mode (only for key pictures). Any failure only means "no cut-out". */
     private void addMask(Result r, MPImage mp) {
