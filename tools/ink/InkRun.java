@@ -7,11 +7,11 @@ public class InkRun {
     public static void main(String[] a) throws Exception {
         String d = a[0]; String[] p = new String(Files.readAllBytes(Paths.get(d, "n.txt"))).trim().split(" ");
         int n = Integer.parseInt(p[0]), ow = Integer.parseInt(p[1]), oh = Integer.parseInt(p[2]), w = Integer.parseInt(p[3]), h = Integer.parseInt(p[4]);
-        int pw = w, ph = h;                                                    // optional: arguments 2 and 3 a larger picture (the mask is enlarged), 4 and 5 the byte cap and map long side
+        int pw = w, ph = h;                                                    // optional: arguments 2 and 3 a larger picture (the mask is enlarged), 4 and 5 the byte cap and map long side, 6 "person" (Sketch: the person's own lines)
         if (a.length >= 3) { w = Integer.parseInt(a[1]); h = Integer.parseInt(a[2]); }
         if (a.length >= 5) { Ink.maxBytes = Integer.parseInt(a[3]); Ink.mapLong = Integer.parseInt(a[4]); }
         java.util.List<String> cams = Files.readAllLines(Paths.get(d, "cam.txt"));
-        Ink e = new Ink(w, h); Ink.Reader r = new Ink.Reader(w, h);
+        Ink e = new Ink(w, h); e.person = a.length >= 6 && a[5].equals("person"); Ink.Reader r = new Ink.Reader(w, h);
         for (int i = 0; i < n; i++) {
             float[] cam = null;
             if (i > 0) { String[] c = cams.get(i - 1).trim().split(" "); cam = new float[]{Float.parseFloat(c[0]), Float.parseFloat(c[1]), Float.parseFloat(c[2]), Float.parseFloat(c[3])}; }

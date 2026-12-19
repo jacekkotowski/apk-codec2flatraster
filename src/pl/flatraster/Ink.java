@@ -9,6 +9,8 @@ final class Ink {
     static final int MAX_BYTES = 800;          // 0.46.1: 400 before; lines are the room's only shapes in Sketch (PLAN.md "Room lines for Sketch")
     /** The byte cap and the map's long side in use (MAX_BYTES and 160 unless a measurement changes them). */
     static int maxBytes = MAX_BYTES, mapLong = 320;
+    /** With the person's own lines (Sketch, 0.47): faces need about 1.2 to 2.2 KB fresh at 320 x 240 (PLAN.md "Edges of the person"). */
+    static final int MAX_BYTES_PERSON = 2500;
     /** Line pixels keep this much of their colour, in 1/256. */
     static final int DARK = 115;
 
@@ -17,6 +19,8 @@ final class Ink {
     static int scale(int w, int h) { return Math.max(1, (Math.max(w, h) + mapLong - 1) / mapLong); }
 
     final int w, h, s, mw, mh;
+    /** Sketch: the person's own lines too (faces, hair, glasses, clothes), traced with the person's own thresholds (jni/ink.h INK_P_K10). */
+    boolean person;
     private final byte[] prev;
     private boolean have;
 
@@ -28,9 +32,9 @@ final class Ink {
     byte[] encode(byte[] rgba, int ow, int oh, byte[] mask, float[] cam, int gw) {
         if (rgba == null || mask == null) { have = false; return null; }
         byte[] m = new byte[mw * mh];
-        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (mask[y * w + x] != 0) m[(y / s) * mw + x / s] = 1;
-        byte[] out = new byte[mw * mh * 2 + 64];
-        int r = Exact.encodeInk(rgba, ow, oh, m, mw, mh, prev, have, guess(cam, gw, mw, have), maxBytes, out);
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (mask[y * w + x] != 0) m[(y / s) * mw + x / s] = (byte) (person ? 2 : 1);
+        byte[] out = new byte[mw * mh * 2 + 64];   // more than any cap
+        int r = Exact.encodeInk(rgba, ow, oh, m, mw, mh, prev, have, guess(cam, gw, mw, have), person ? Math.max(maxBytes, MAX_BYTES_PERSON) : maxBytes, out);
         if (r < 0) { have = false; return null; }
         have = true;
         return java.util.Arrays.copyOf(out, r);

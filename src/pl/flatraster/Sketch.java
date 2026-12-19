@@ -11,7 +11,7 @@ final class Sketch {
 
     /** What one key picture gives: the room's and the person's washes (w x h, rgb), the person's soft outline weight (null without a mask),
      *  and the face points the key shows. */
-    static final class Key { int[] room, person; byte[] alpha, line; float[] ref; }
+    static final class Key { int[] room, person; byte[] alpha, line, pink; float[] ref; }   // pink: the person's own lines (0.47), drawn with the person
 
     /** The output is the picture size times this: about MAX_PIXELS, at least the picture, at most 3 times it. */
     static float scale(int w, int h) { return (float) Math.max(1, Math.min(3, Math.sqrt(MAX_PIXELS / (double) (w * h)))); }
@@ -26,7 +26,9 @@ final class Sketch {
         k.room = wash(px, mask, false, w, h, lw);
         if (lw != null) inkLines(k.room, w, h, lw, mask);
         if (mask != null) {
-            k.person = wash(px, mask, true, w, h, null);
+            if (lw != null) k.pink = personInk(lw, mask, ref, w, h);
+            float[] pb = null; if (k.pink != null) { pb = new float[w * h]; for (int i = 0; i < pb.length; i++) pb[i] = (k.pink[i] & 255) / 255f; }
+            k.person = wash(px, mask, true, w, h, pb);                          // the person's colour stops at its own lines too
             float[] f = new float[w * h]; for (int i = 0; i < f.length; i++) f[i] = mask[i] != 0 ? 1 : 0;
             box(f, w, h, 1, Math.max(1, w / 120));
             k.alpha = new byte[w * h]; k.line = new byte[w * h];
@@ -50,6 +52,35 @@ final class Sketch {
             o[y * w + x] = Math.max(0, Math.min(1, (v - 0.2f) / 0.45f));
         }
         return o;
+    }
+
+    /** The person's own lines (Sketch, 0.47: the sender traces them with the person's own thresholds), without the eyes and the mouth, which
+     *  move and are drawn from the points each frame; null when there are none. */
+    static byte[] personInk(float[] lw, byte[] mask, float[] ref, int w, int h) {
+        byte[] o = new byte[w * h]; int n = 0;
+        for (int i = 0; i < o.length; i++) if (mask[i] != 0 && lw[i] > 0) { o[i] = (byte) Math.round(lw[i] * 0.85f * 255); n++; }
+        if (n == 0) return null;
+        if (ref != null && ref.length >= 60) {
+            double ed = Math.hypot(ref[6] - ref[0], ref[7] - ref[1]);
+            for (int e = 0; e < 2; e++) {                                         // eyes: an ellipse round each, along the eye
+                int a = e == 0 ? 0 : 2; double cx = (ref[2 * a] + ref[2 * a + 2]) / 2, cy = (ref[2 * a + 1] + ref[2 * a + 3]) / 2;
+                double ux = ref[2 * a + 2] - ref[2 * a], uy = ref[2 * a + 3] - ref[2 * a + 1], l = Math.max(1, Math.hypot(ux, uy)); ux /= l; uy /= l;
+                clear(o, w, h, cx, cy, ux, uy, Math.max(l * 0.75, 0.25 * ed), 0.16 * ed);
+            }
+            int[] lips = {12, 13, 16, 17, 22, 23, 24, 25}; double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;   // the mouth
+            for (int q : lips) { x0 = Math.min(x0, ref[2 * q]); x1 = Math.max(x1, ref[2 * q]); y0 = Math.min(y0, ref[2 * q + 1]); y1 = Math.max(y1, ref[2 * q + 1]); }
+            double ux = ref[26] - ref[24], uy = ref[27] - ref[25], l = Math.max(1, Math.hypot(ux, uy));
+            clear(o, w, h, (x0 + x1) / 2, (y0 + y1) / 2, ux / l, uy / l, l / 2 + 0.1 * ed, Math.max(0.1 * ed, Math.min(x1 - x0, y1 - y0) / 2 + 0.08 * ed));
+        }
+        return o;
+    }
+
+    private static void clear(byte[] o, int w, int h, double cx, double cy, double ux, double uy, double ra, double rb) {
+        int r = (int) Math.ceil(Math.max(ra, rb)) + 1;
+        for (int y = Math.max(0, (int) cy - r); y <= Math.min(h - 1, (int) cy + r); y++) for (int x = Math.max(0, (int) cx - r); x <= Math.min(w - 1, (int) cx + r); x++) {
+            double dx = x - cx, dy = y - cy, a = (dx * ux + dy * uy) / ra, b = (-dx * uy + dy * ux) / rb;
+            if (a * a + b * b <= 1) o[y * w + x] = 0;
+        }
     }
 
     /** The room's lines as ink on its wash. */
@@ -202,7 +233,7 @@ final class Sketch {
             layer(was, face, wasCam, w, h, S, W, H, o2, cov2);
             for (int i = 0; i < o.length; i++) { o[i] = mix2(o2[i], o[i], fade); int c2 = (cov2[i] & 255) * (256 - fade) >> 8; if (c2 > (cov[i] & 255)) cov[i] = (byte) c2; }
         }
-        if (face != null) features(face, cov, S, W, H);
+        if (face != null) features(face, cov, S, W, H, k.pink == null);
         for (int i = 0; i < o.length; i++) { int a = cov[i] & 255; if (a != 0) o[i] = mix2(o[i], 0xff000000 | INK, a); }
         return o;
     }
@@ -226,6 +257,7 @@ final class Sketch {
                     if (a > 0) {
                         c = mix2(c, bil(k.person, w, ix, iy), a);
                         if (a < 255) { int l = bilB(k.line, w, ix, iy); if (l > 0) cov[Y * W + X] = (byte) l; }
+                        if (k.pink != null) { int l = bilB(k.pink, w, ix, iy) * a >> 8; if (l > (cov[Y * W + X] & 255)) cov[Y * W + X] = (byte) l; }
                     }
                 }
                 o[Y * W + X] = c;
@@ -263,8 +295,9 @@ final class Sketch {
         return 0xff000000 | rb | g;
     }
 
-    /** The face as brush lines from the 30 points (Landmarks.FACE_IDX order), into the ink cover cov (W x H, picture pixels times S). */
-    static void features(float[] f, byte[] cov, float S, int W, int H) {
+    /** The face as brush lines from the 30 points (Landmarks.FACE_IDX order), into the ink cover cov (W x H, picture pixels times S). all: brows,
+     *  nose and jaw too (without the person's own lines; with them only the eyes and the lips, which move). */
+    static void features(float[] f, byte[] cov, float S, int W, int H, boolean all) {
         Brush b = new Brush(cov, S, W, H);
         double[] L = mid(f, 0, 1), R = mid(f, 2, 3);
         double ed = Math.hypot(R[0] - L[0], R[1] - L[1]); if (ed < 3) return;
@@ -276,6 +309,12 @@ final class Sketch {
             if (open > 0.09 * ed) { b.spline(new double[][]{pt(f, o), pt(f, up), pt(f, o + 1), pt(f, lo)}, true, wd * 0.8, 0.9); double[] c = mid(f, up, lo); b.disk(c[0], c[1], Math.min(0.075 * ed, 0.42 * open) * S, 0.95); }
             else b.spline(new double[][]{pt(f, o), mid(f, up, lo), pt(f, o + 1)}, false, wd, 0.9);
         }
+        int[] outer = {12, 22, 16, 23, 13, 25, 17, 24}, inner = {12, 26, 14, 27, 13, 29, 15, 28};   // lips
+        boolean open = Math.hypot(f[28] - f[30], f[29] - f[31]) > 0.07 * ed;
+        if (open) b.fill(poly(f, inner), 0.85);
+        b.spline(poly(f, outer), true, wd * 0.75, 0.55);
+        b.spline(poly(f, open ? inner : new int[]{12, 14, 13}), open, wd, 0.9);
+        if (!all) return;
         for (int s = 0; s < 2; s++) {                                                          // brows: outer, middle, the inner end estimated
             double[] out = pt(f, s == 0 ? 8 : 10), md = pt(f, s == 0 ? 9 : 11);
             b.spline(new double[][]{out, md, {md[0] + 0.6 * (md[0] - out[0]) + 0.04 * ed * vx, md[1] + 0.6 * (md[1] - out[1]) + 0.04 * ed * vy}}, false, wd * 1.3, 0.85);
@@ -285,11 +324,6 @@ final class Sketch {
         double[][] nq = {{-0.2, -0.04}, {-0.11, 0.05}, {0, 0.08}, {0.11, 0.05}, {0.2, -0.04}}, nose = new double[5][];
         for (int i = 0; i < 5; i++) nose[i] = new double[]{tip[0] + ed * (nq[i][0] * ux + nq[i][1] * vx), tip[1] + ed * (nq[i][0] * uy + nq[i][1] * vy)};
         b.spline(nose, false, wd * 0.8, 0.8);
-        int[] outer = {12, 22, 16, 23, 13, 25, 17, 24}, inner = {12, 26, 14, 27, 13, 29, 15, 28};   // lips
-        boolean open = Math.hypot(f[28] - f[30], f[29] - f[31]) > 0.07 * ed;
-        if (open) b.fill(poly(f, inner), 0.85);
-        b.spline(poly(f, outer), true, wd * 0.75, 0.55);
-        b.spline(poly(f, open ? inner : new int[]{12, 14, 13}), open, wd, 0.9);
         double[] c19 = pt(f, 19), s20 = pt(f, 20), s21 = pt(f, 21);                           // jaw: from the sides round to the chin
         b.spline(new double[][]{s20, bulge(s20, c19, tip, 0.62, 0.2 * ed), {c19[0] - 0.22 * ed * ux, c19[1] - 0.22 * ed * uy}, c19,
                 {c19[0] + 0.22 * ed * ux, c19[1] + 0.22 * ed * uy}, bulge(s21, c19, tip, 0.62, 0.2 * ed), s21}, false, wd * 1.1, 0.6);

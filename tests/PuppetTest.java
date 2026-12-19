@@ -234,6 +234,22 @@ public class PuppetTest {
                 byte[] pDim = new Ink(w, h).encode(dimScene, ow, oh, inkMask, null, 0); Ink.Reader dr = new Ink.Reader(w, h); dr.key(); byte[] md = dr.decode(pDim); dr.close();
                 int nd = 0; for (int i = 0; md != null && i < md.length; i++) nd += md[i];
                 check(nd > n1 * 2 / 3, "ink: the same room at 30% light keeps its lines (" + nd + " line pixels against " + n1 + ")");
+                byte[] faint = scene[0].clone();                                   // 0.47: a person of even tone with a faint ring (glasses), far weaker than the room's edges
+                for (int yy = 0; yy < oh; yy++) for (int xx = 0; xx < ow; xx++) {
+                    int mi = (yy * h / oh) * w + xx * w / ow; if (inkMask[mi] == 0) continue;
+                    double r = Math.hypot(xx - 220, yy - 140); int o = 4 * (yy * ow + xx);
+                    faint[o] = faint[o + 1] = faint[o + 2] = (byte) (Math.abs(r - 14) < 2 ? 118 : 140);
+                }
+                int[] onP = new int[2], nearOut = {0};
+                for (int v = 0; v < 2; v++) {
+                    Ink pe = new Ink(w, h); pe.person = v == 1; Ink.Reader pr = new Ink.Reader(w, h); pr.key(); byte[] pmp = pr.decode(pe.encode(faint, ow, oh, inkMask, null, 0)); pr.close();
+                    for (int i = 0; pmp != null && i < pmp.length; i++) if (pmp[i] != 0 && inkMask[i] != 0) {
+                        onP[v]++; int x = i % w, y = i / w; boolean edge = false;
+                        for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) { int xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h || inkMask[yy * w + xx] == 0) edge = true; }
+                        if (edge && v == 1) nearOut[0]++;
+                    }
+                }
+                check(onP[0] == 0 && onP[1] > 30 && nearOut[0] == 0, "ink (0.47): the person's own lines only when asked (Sketch): " + onP[0] + " without, " + onP[1] + " with, " + nearOut[0] + " within 2 pixels of its outline");
                 Ink.Reader lost = new Ink.Reader(w, h); lost.key(); byte[] noInk = lost.decode(p2); lost.close();
                 check(noInk == null, "ink: a change without the key before it draws no lines (never lines from a wrong base)");
                 int keepLines = PuppetDraw.lines; PuppetDraw.lines = 0; int[][] fr = new int[2][];
@@ -378,6 +394,10 @@ public class PuppetTest {
                 float[] shut = sf0.clone(); for (int i : new int[]{15, 28, 29}) shut[2 * i + 1] = sf0[2 * 14 + 1];
                 int shutMouth = luma(Sketch.frame(sk, shut, null, w, h)[(int) Math.round((80.5 + 0.5) * S - 0.5) * W + (int) Math.round((80 + 0.5) * S - 0.5)]);
                 check(shutMouth > 120, "sketch: a shut mouth is a line, not filled (" + shutMouth + " just below it)");
+                float[] lwp = new float[w * h]; for (int xx = 40; xx < 120; xx++) { lwp[(int) Math.round(sf0[1]) * w + xx] = 1; lwp[100 * w + xx] = 1; }   // a line through the eyes and one lower on the face
+                byte[] pk = Sketch.personInk(lwp, pm, sf0, w, h); int eyeX = (int) Math.round((sf0[0] + sf0[2]) / 2);
+                check(pk != null && pk[(int) Math.round(sf0[1]) * w + eyeX] == 0 && (pk[100 * w + 80] & 255) > 150 && pk[100 * w + 45] == 0,
+                      "sketch (0.47): the person's own lines leave the eyes to the points (" + (pk == null ? -1 : pk[(int) Math.round(sf0[1]) * w + eyeX] & 255) + ") and keep the face's other lines (" + (pk == null ? -1 : pk[100 * w + 80] & 255) + "), only on the person");
                 int edge = 255; for (double xx = 44; xx <= 56; xx += 0.25) edge = Math.min(edge, luma(at.apply(xx, 75.0)));
                 int room = at.apply(5.0, 5.0);
                 check(edge < 120 && (room & 255) > (room >> 16 & 255), "sketch: the outline is inked (" + edge + ") and the room keeps its own colour (blue " + (room & 255) + " over red " + (room >> 16 & 255) + ")");

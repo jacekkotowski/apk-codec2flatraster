@@ -29,6 +29,12 @@
 #ifndef INK_HI_K10
 #define INK_HI_K10 14     /* the high threshold is INK_HI_K10 / 10 times the room's 90th percentile edge strength */
 #endif
+#ifndef INK_P_K10
+#define INK_P_K10 5       /* the person's own lines (mask value 2, Sketch): their high threshold from the person's own 90th percentile (faces are */
+#endif                    /* low in contrast: the room's threshold left faces empty, PLAN.md "Edges of the person") */
+#ifndef INK_P_MIN
+#define INK_P_MIN 8
+#endif
 
 static const uint8_t INK_PAL[6] = {0, 0, 0, 255, 255, 255};
 
@@ -66,7 +72,15 @@ static inline void ink_bilateral(const uint8_t *g, uint8_t *o, int w, int h) {
 }
 
 /* Canny: 1 = edge. room: w*h, 1 where the thresholds are measured (or NULL for all). scratch: 6*w*h bytes. */
-static inline void ink_canny(const uint8_t *g, uint8_t *e, int w, int h, const uint8_t *room, uint8_t *scratch) {
+static inline int ink_hi(const uint16_t *mag, size_t n, const uint8_t *region, int want, int k10, int lo_, int hi_) {
+    int hist[1021] = {0}, cnt = 0;                                    /* a region's 90th percentile edge strength sets its thresholds */
+    for (size_t i = 0; i < n; i++) if (region ? region[i] == want : want == 1) { hist[mag[i] > 1020 ? 1020 : mag[i]]++; cnt++; }
+    int p90 = 0; for (int acc = 0; p90 < 1020 && acc + hist[p90] < cnt * 9 / 10; p90++) acc += hist[p90];
+    int hi = k10 * p90 / 10; return hi < lo_ ? lo_ : hi > hi_ ? hi_ : hi;
+}
+
+/* region: 0 no lines, 1 the room, 2 the person (own thresholds); NULL: all room. */
+static inline void ink_canny(const uint8_t *g, uint8_t *e, int w, int h, const uint8_t *region, uint8_t *scratch) {
     size_t n = (size_t)w * h;
     int16_t *gx = (int16_t *)scratch, *gy = gx + n; uint16_t *mag = (uint16_t *)(gy + n);
     for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
@@ -76,14 +90,12 @@ static inline void ink_canny(const uint8_t *g, uint8_t *e, int w, int h, const u
         int sx = (c + 2 * f + r) - (a + 2 * d + p), sy = (p + 2 * q + r) - (a + 2 * b + c);
         size_t i = (size_t)y * w + x; gx[i] = (int16_t)sx; gy[i] = (int16_t)sy; mag[i] = (uint16_t)(abs(sx) + abs(sy));
     }
-    int hist[1021] = {0}, cnt = 0;                                    /* the room's 90th percentile edge strength sets the thresholds */
-    for (size_t i = 0; i < n; i++) if (!room || room[i]) { hist[mag[i] > 1020 ? 1020 : mag[i]]++; cnt++; }
-    int p90 = 0; for (int acc = 0; p90 < 1020 && acc + hist[p90] < cnt * 9 / 10; p90++) acc += hist[p90];
-    int hi = INK_HI_K10 * p90 / 10; hi = hi < INK_HI_MIN ? INK_HI_MIN : hi > INK_HI ? INK_HI : hi; int lo = hi / 2;
+    int his[3] = {0, ink_hi(mag, n, region, 1, INK_HI_K10, INK_HI_MIN, INK_HI), ink_hi(mag, n, region, 2, INK_P_K10, INK_P_MIN, INK_HI)};
     memset(e, 0, n);                                                  /* 0 none, 1 weak, 2 strong, after thinning to the ridge */
     const float T1 = 0.41421356f, T2 = 2.41421356f;                   /* tan 22.5 and 67.5 degrees */
     for (int y = 1; y < h - 1; y++) for (int x = 1; x < w - 1; x++) {
-        size_t i = (size_t)y * w + x; int m = mag[i]; if (m <= lo) continue;
+        size_t i = (size_t)y * w + x; int rg = region ? region[i] : 1; if (!rg) continue;
+        int hi = his[rg], m = mag[i]; if (m <= hi / 2) continue;
         int ax = abs(gx[i]), ay = abs(gy[i]); int keep;
         if (ay < ax * T1) keep = m > mag[i - 1] && m >= mag[i + 1];
         else if (ay > ax * T2) keep = m > mag[i - w] && m >= mag[i + w];
@@ -160,7 +172,13 @@ static inline void ink_drop_short(uint8_t *e, int w, int h, int len) {
 static inline void ink_edges(const uint8_t *grey, const uint8_t *mask, int w, int h, uint8_t *e, uint8_t *scratch) {
     size_t n = (size_t)w * h; uint8_t *sm = scratch, *pm = scratch + n, *cs = scratch + 2 * n;
     ink_bilateral(grey, sm, w, h);
-    if (mask) { ink_dilate(mask, pm, w, h); for (size_t i = 0; i < n; i++) pm[i] = !pm[i]; }      /* pm: the room */
+    int whole = 0; if (mask) for (size_t i = 0; i < n && !whole; i++) whole = mask[i] == 2;
+    if (whole) {                                                      /* Sketch: the person's lines too, with its own thresholds, but none within */
+        uint8_t *in = cs, *out = cs + n;                              /* 2 pixels of its outline (the player draws the outline) */
+        for (size_t i = 0; i < n; i++) in[i] = !mask[i];
+        ink_dilate(mask, out, w, h); ink_dilate(in, pm, w, h);
+        for (size_t i = 0; i < n; i++) pm[i] = out[i] && pm[i] ? 0 : mask[i] ? 2 : 1;
+    } else if (mask) { ink_dilate(mask, pm, w, h); for (size_t i = 0; i < n; i++) pm[i] = !pm[i]; }      /* pm: the room */
     ink_canny(sm, e, w, h, mask ? pm : NULL, cs);
     if (mask) for (size_t i = 0; i < n; i++) if (!pm[i]) e[i] = 0;
     ink_thin(e, w, h, pm);
