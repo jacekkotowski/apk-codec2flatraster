@@ -9,7 +9,8 @@ For every key after the first, against fresh lines drawn from that frame alone: 
 Writes out/results2.txt and out/kept_<clip>.png (fresh | kept for the last key; not committed: people in the clips)."""
 import os, sys
 import numpy as np, cv2
-import ink
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ink  # noqa: E402
 
 EW, LO, HI, LEN = 160, 80, 160, 8
 EH = EW * 3 // 4
