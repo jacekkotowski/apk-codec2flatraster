@@ -21,6 +21,13 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
      *  (PuppetDraw.stretch above PuppetDraw.STRETCH_KEY), at least max(TURN_GAP_MS, a quarter of the key interval) after the last one. */
     static volatile boolean turnKeys = true;
     static final long TURN_GAP_MS = 2000;
+    /** 0.48.5: a key picture also when the camera has panned so far that PuppetDraw.PAN_SHARE of the view lies outside the key picture, at least
+     *  PAN_GAP_MS after the last key. Before, a pan waited for the key interval and the player smeared the key's edge across the new view. */
+    static final long PAN_GAP_MS = 1000;
+    static final int SHIFT_RANGE = 10;                           // grey pixels searched each way for the background's movement
+    private float[] lastMove;                                    // the background movement sent with the last picture
+    private boolean panDue;
+    private int panKeyCount;
     private float[] keyFace;                                     // the face points (picture fractions) sent with the key picture
     private boolean turnDue;                                     // the last frame's face is stretched too far from the key's: the next picture is a key
     private int turnKeyCount;
@@ -43,7 +50,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     }
 
     @Override public int codec() { return FrvWriter.PUPPET; }
-    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + (inkKeys > 0 ? "lines with " + inkKeys + " keys (" + inkChanges + " as changes), " + inkBytes + " B, " : "") + (edgeBytes > 0 ? "colours beside the lines " + edgeBytes + " B, " : "") + faceNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
+    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + (inkKeys > 0 ? "lines with " + inkKeys + " keys (" + inkChanges + " as changes), " + inkBytes + " B, " : "") + (edgeBytes > 0 ? "colours beside the lines " + edgeBytes + " B, " : "") + faceNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, " + panKeyCount + " for a pan, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
             + (detectN > 0 ? ", points take " + detectSum / detectN + " ms (longest " + detectMax + "), longest gap " + maxGapMs + " ms" : "")
             + (mouthTrack ? ", mouth: " + mouthGiven + " frames, " + mouthFaces + " with a face" + (mouthCount > 0 ? " (" + mouthSum / mouthCount + " ms each, " + mouthSkipped + " left out while busy)" : "") + ", " + mouthSent + " sent, " + mouthBytes + " B"
                + (useShared ? ", using the pictures' face model" + (marks.mouthErr != null ? " (its own failed: " + marks.mouthErr + ")" : " (its own found no face)") : "") + (mouthNote != null ? ", " + mouthNote : "") : "")
@@ -53,7 +60,9 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         turnDue = turnKeys && lastKeyMs >= 0 && timeMs - lastKeyMs >= Math.max(sketch ? 2 * TURN_GAP_MS : TURN_GAP_MS, keyMs / 4)
                 && (sketch ? PuppetDraw.keyNeeded(inPixels(keyFace), inPixels(last.face), PuppetDraw.STRETCH_KEY_SKETCH, PuppetDraw.SCALE_KEY_SKETCH)
                            : PuppetDraw.keyNeeded(inPixels(keyFace), inPixels(last.face)));
-        boolean keyDue = forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue;      // the person mask is only needed for a key picture
+        panDue = lastKeyMs >= 0 && timeMs - lastKeyMs >= PAN_GAP_MS && lastMove != null
+                && (PuppetDraw.uncovered(lastMove, keyGw, keyGh) > PuppetDraw.PAN_SHARE || Math.max(Math.abs(lastMove[0]), Math.abs(lastMove[1])) >= SHIFT_RANGE - 1.5f);
+        boolean keyDue = forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue || panDue;      // the person mask is only needed for a key picture
         long d0 = System.nanoTime();
         try { last = marks.detect(img, rotation, mirror, timeMs, keyDue); pointsNote = "points ok"; }
         catch (Throwable e) { last = new Landmarks.Result(); pointsNote = "POINTS FAILED: " + e; }   // a frame the models fail on counts as "nobody found", and the status line says why
@@ -113,9 +122,9 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     private volatile String mouthNote;
 
     @Override public void encode(byte[] i420, long timeMs) throws java.io.IOException {
-        if (forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue) {
-            if (turnDue && !forceKey && lastKeyMs >= 0 && timeMs - lastKeyMs < keyMs) turnKeyCount++;
-            turnDue = false;
+        if (forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue || panDue) {
+            if (!forceKey && lastKeyMs >= 0 && timeMs - lastKeyMs < keyMs) { if (turnDue) turnKeyCount++; else if (panDue) panKeyCount++; }
+            turnDue = false; panDue = false; lastMove = null;
             Exact.Coded c = null; byte[] pm = null;
             facePacket = null; coarseHead = 0;
             if (sketch) {                                                  // Sketch (0.46): the player paints washes from coarse squares; nothing finer is sent
@@ -158,7 +167,8 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         int u = 0;
         u = put(units, u, last.face);
         u = put(units, u, last.body);
-        PuppetDraw.camToUnits(backgroundMove(), Math.max(1, last.gw), units, u); u += 4;   // how the background moved (shift, turn, zoom) since the key picture
+        float[] mv = backgroundMove(); lastMove = mv;
+        PuppetDraw.camToUnits(mv, Math.max(1, last.gw), units, u); u += 4;   // how the background moved (shift, turn, zoom) since the key picture
         int[] cu = units.length == 0 ? new int[2] : java.util.Arrays.copyOf(units, Math.max(2, u));
         byte[] b = points.encode(present, cu);                                // cu comes back as the player will decode it (coarse steps, 0.48.3)
         System.arraycopy(cu, 0, units, 0, Math.min(u, cu.length));
@@ -215,7 +225,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         if (keyGrey == null || last.grey == null || last.gw != keyGw || last.gh != keyGh) return new float[]{0, 0, 0, 1};
         int[] a = keyBox, b = personBox(last, last.gw, last.gh), box = a;
         if (a != null && b != null) box = new int[]{Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])}; else if (b != null) box = b;
-        return ShiftEstimator.estimate(keyGrey, last.grey, last.gw, last.gh, box, 10);
+        return ShiftEstimator.estimate(keyGrey, last.grey, last.gw, last.gh, box, SHIFT_RANGE);
     }
 
     /** Face points from picture fractions to pixels (x and y then have the same scale, as a turn of the head in the picture needs), or null. */

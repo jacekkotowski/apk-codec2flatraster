@@ -385,6 +385,22 @@ final class PuppetDraw {
         return o;
     }
 
+    /** The share of the present picture (w x h) the key picture does not cover, for the background movement m since the key (the same map the
+     *  player uses: present pixel -> key pixel). 16 x 16 samples. 0.48.5: a pan of the camera asks for a key above PAN_SHARE, early enough
+     *  that the movement is still inside what the encoder's shift search reaches (10 of 80 grey pixels each way). */
+    static final float PAN_SHARE = 0.1f;
+    static float uncovered(float[] m, int w, int h) {
+        if (isStill(m) || w < 2 || h < 2) return 0;
+        double cx = (w - 1) / 2.0, cy = (h - 1) / 2.0, co = Math.cos(m[2]) / m[3], si = Math.sin(m[2]) / m[3];
+        double a = co, b = si, c = cx - co * (cx + m[0]) - si * (cy + m[1]), d = -si, e = co, f = cy + si * (cx + m[0]) - co * (cy + m[1]);
+        int out = 0;
+        for (int j = 0; j < 16; j++) for (int i = 0; i < 16; i++) {
+            double x = (i + 0.5) * w / 16, y = (j + 0.5) * h / 16, kx = a * x + b * y + c, ky = d * x + e * y + f;
+            if (kx < 0 || ky < 0 || kx > w - 1 || ky > h - 1) out++;
+        }
+        return out / 256f;
+    }
+
     static boolean isStill(float[] m) { return m == null || (Math.abs(m[0]) < 0.05f && Math.abs(m[1]) < 0.05f && Math.abs(m[2]) < 1e-4f && Math.abs(m[3] - 1) < 1e-4f); }
 
     /** Camera movement in the point coder's units (the third object, two points): (CAM_ZERO + dx, CAM_ZERO + dy) in units of width / UNITS, then

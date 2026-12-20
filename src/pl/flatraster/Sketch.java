@@ -11,7 +11,7 @@ final class Sketch {
 
     /** What one key picture gives: the room's and the person's washes (w x h, rgb), the person's soft outline weight (null without a mask),
      *  and the face points the key shows. */
-    static final class Key { int[] room, person; byte[] alpha, line, pink; float[] ref; }   // pink: the person's own lines (0.47), drawn with the person
+    static final class Key { int[] room, person; byte[] alpha, line, pink; float[] ref; float eyeRef; }   // eyeRef: the eyes' usual opening (0.48.5)   // pink: the person's own lines (0.47), drawn with the person
 
     /** The output is the picture size times this: about MAX_PIXELS, at least the picture, at most 3 times it. */
     static float scale(int w, int h) { return (float) Math.max(1, Math.min(3, Math.sqrt(MAX_PIXELS / (double) (w * h)))); }
@@ -291,7 +291,7 @@ final class Sketch {
             layer(was, face, wasCam, w, h, S, W, H, o2, cov2);
             for (int i = 0; i < o.length; i++) { o[i] = mix2(o2[i], o[i], fade); int c2 = (cov2[i] & 255) * (256 - fade) >> 8; if (c2 > (cov[i] & 255)) cov[i] = (byte) c2; }
         }
-        if (face != null) features(face, cov, S, W, H, k.pink == null);
+        if (face != null) features(face, cov, S, W, H, k.pink == null, k);
         for (int i = 0; i < o.length; i++) { int a = cov[i] & 255; if (a != 0) o[i] = mix2(o[i], 0xff000000 | INK, a); }
         return o;
     }
@@ -309,7 +309,9 @@ final class Sketch {
             long rx = Math.round((Rr[1] * Y + Rr[2]) * 65536), ry = Math.round((Rr[4] * Y + Rr[5]) * 65536), rdx = Math.round(Rr[0] * 65536), rdy = Math.round(Rr[3] * 65536);
             long px = Math.round((P[1] * Y + P[2]) * 65536), py = Math.round((P[4] * Y + P[5]) * 65536), pdx = Math.round(P[0] * 65536), pdy = Math.round(P[3] * 65536);
             for (int X = 0; X < W; X++, rx += rdx, ry += rdy, px += pdx, py += pdy) {
-                int c = bil(k.room, w, (int) Math.max(0, Math.min(lim, rx)), (int) Math.max(0, Math.min(limY, ry)));
+                int jx = (int) Math.max(0, Math.min(lim, rx)), jy = (int) Math.max(0, Math.min(limY, ry));
+                // 0.48.5: past the key picture's edge (a pan) the room goes on as the edge's mean, not its pixels drawn out into streaks
+                int c = rx >= 0 && ry >= 0 && rx <= lim && ry <= limY ? bil(k.room, w, jx, jy) : along(k.room, w, jx, jy, ry < 0 || ry > limY, 12, 2);
                 if (k.person != null) {
                     // Past the key picture's edge the person goes on as at the edge (0.48.2): a body cut by the picture's border moved up or away
                     // with the face showed the border as a straight cut across the torso. Only the wash goes on, not its lines.
@@ -328,13 +330,17 @@ final class Sketch {
 
     /** The person's wash past the key picture's edge: the mean of 9 samples 6 pixels apart along the edge (across: x), so the edge's details do
      *  not run on as streaks. */
-    private static int along(int[] px, int w, int ix, int iy, boolean across) {
-        int r = 0, g = 0, b = 0, lim = across ? (w - 1) << 16 : (px.length / w - 1) << 16;
-        for (int t = -4; t <= 4; t++) {
-            int v = (across ? ix : iy) + t * (6 << 16); v = Math.max(0, Math.min(lim, v));
-            int c = across ? bil(px, w, v, iy) : bil(px, w, ix, v); r += c >> 16 & 255; g += c >> 8 & 255; b += c & 255;
+    private static int along(int[] px, int w, int ix, int iy, boolean across) { return along(px, w, ix, iy, across, 4, 6); }
+
+    /** The mean of 2n+1 samples step pixels apart along the edge, weighted as a triangle (the room past the edge after a pan, 0.48.5: n 12, step 2,
+     *  so stripes along the edge do not come through as bands). */
+    private static int along(int[] px, int w, int ix, int iy, boolean across, int n, int step) {
+        int r = 0, g = 0, b = 0, sum = 0, lim = across ? (w - 1) << 16 : (px.length / w - 1) << 16;
+        for (int t = -n; t <= n; t++) {
+            int v = (across ? ix : iy) + t * (step << 16), wt = n + 1 - Math.abs(t); v = Math.max(0, Math.min(lim, v));
+            int c = across ? bil(px, w, v, iy) : bil(px, w, ix, v); r += wt * (c >> 16 & 255); g += wt * (c >> 8 & 255); b += wt * (c & 255); sum += wt;
         }
-        return 0xff000000 | (r / 9) << 16 | (g / 9) << 8 | b / 9;
+        return 0xff000000 | (r / sum) << 16 | (g / sum) << 8 | b / sum;
     }
 
     /** A picture-pixel map m composed with output pixel -> picture pixel ((X + 0.5) / S - 0.5). */
@@ -369,16 +375,27 @@ final class Sketch {
 
     /** The face as brush lines from the 30 points (Landmarks.FACE_IDX order), into the ink cover cov (W x H, picture pixels times S). all: brows,
      *  nose and jaw too (without the person's own lines; with them only the eyes and the lips, which move). */
-    static void features(float[] f, byte[] cov, float S, int W, int H, boolean all) {
+    /** The eyes are drawn shut below EYE_SHUT of their usual opening: the larger of the opening now and the usual one times EYE_FORGET, kept
+     *  in the key (0.48.5). Before, a fixed 0.09 eye distances shut the eyes of a face whose detector puts the lids close (0.04 to 0.06 with
+     *  glasses on, the owner's recordings of 2026-12-20, eyes open); blinks fall to half or less of the usual opening in both. */
+    static final float EYE_SHUT = 0.55f, EYE_FORGET = 0.99f, EYE_LEAST = 0.035f;
+    static float eyeOpen(float[] f) {
+        double ed = Math.hypot((f[4] + f[6] - f[0] - f[2]) / 2, (f[5] + f[7] - f[1] - f[3]) / 2); if (ed < 1e-6) return 0;
+        return (float) ((Math.hypot(f[8] - f[10], f[9] - f[11]) + Math.hypot(f[12] - f[14], f[13] - f[15])) / 2 / ed);
+    }
+    static void features(float[] f, byte[] cov, float S, int W, int H, boolean all, Key k) {
         Brush b = new Brush(cov, S, W, H);
         double[] L = mid(f, 0, 1), R = mid(f, 2, 3);
         double ed = Math.hypot(R[0] - L[0], R[1] - L[1]); if (ed < 3) return;
+        float usual = eyeOpen(f);
+        if (k != null) { if (k.eyeRef <= 0 && k.ref != null && k.ref.length >= 16) k.eyeRef = eyeOpen(k.ref); usual = k.eyeRef = Math.max(usual, k.eyeRef * EYE_FORGET); }
+        double shut = EYE_SHUT * Math.max(EYE_LEAST, usual) * ed;
         double ux = (R[0] - L[0]) / ed, uy = (R[1] - L[1]) / ed, vx = -uy, vy = ux;          // along the eyes, and down the face
         double wd = Math.max(1.1, 0.028 * ed * S);
         for (int e = 0; e < 2; e++) {                                                          // eyes
             int o = e == 0 ? 0 : 2, up = e == 0 ? 4 : 6, lo = e == 0 ? 5 : 7;
             double open = Math.hypot(f[2 * up] - f[2 * lo], f[2 * up + 1] - f[2 * lo + 1]);
-            if (open > 0.09 * ed) { b.spline(new double[][]{pt(f, o), pt(f, up), pt(f, o + 1), pt(f, lo)}, true, wd * 0.8, 0.9); double[] c = mid(f, up, lo); b.disk(c[0], c[1], Math.min(0.075 * ed, 0.42 * open) * S, 0.95); }
+            if (open > shut) { b.spline(new double[][]{pt(f, o), pt(f, up), pt(f, o + 1), pt(f, lo)}, true, wd * 0.8, 0.9); double[] c = mid(f, up, lo); b.disk(c[0], c[1], Math.min(0.075 * ed, 0.42 * open) * S, 0.95); }
             else b.spline(new double[][]{pt(f, o), mid(f, up, lo), pt(f, o + 1)}, false, wd, 0.9);
         }
         int[] outer = {12, 22, 16, 23, 13, 25, 17, 24}, inner = {12, 26, 14, 27, 13, 29, 15, 28};   // lips

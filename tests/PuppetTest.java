@@ -494,6 +494,31 @@ public class PuppetTest {
                 int mp = luma(smv[(int) Math.round((62 + 0.5) * S - 0.5) * W + (int) Math.round((80 + 0.5) * S - 0.5)]);
                 int me = 255; for (double xx = 54; xx <= 66; xx += 0.25) me = Math.min(me, luma(smv[(int) Math.round((75 + 0.5) * S - 0.5) * W + (int) Math.round((xx + 0.5) * S - 0.5)]));
                 check(mp < 90 && me < 120, "sketch: when the face moves 10 pixels the pupil (" + mp + ") and the outline (" + me + ") move with it");
+                {   // 0.48.5: eyes shut only against the face's usual opening. A face twice as big (eye distance 40) whose lids sit 0.08 eye distances
+                    // apart (the old fixed rule, 0.09, drew it shut) keeps its upper lid line; a blink to 0.02 is drawn as one line through the middle
+                    float[] big = realFace(80, 70); for (int i = 0; i < 60; i++) big[i] = (i % 2 == 0 ? 80 : 70) + 2 * (big[i] - (i % 2 == 0 ? 80 : 70));
+                    float[] nar = big.clone(), blink = big.clone();
+                    for (int e : new int[]{4, 6}) { float m = (big[2 * e + 1] + big[2 * e + 3]) / 2; nar[2 * e + 1] = m - 1.6f; nar[2 * e + 3] = m + 1.6f; blink[2 * e + 1] = m - 0.4f; blink[2 * e + 3] = m + 0.4f; }
+                    Sketch.Key kn = Sketch.key(kp, pm, w, h, nar, null, 0, 0);
+                    double lidX = nar[8], lidY = nar[9];
+                    int[] fo = Sketch.frame(kn, nar, null, w, h), fb = Sketch.frame(kn, blink, null, w, h);
+                    int lo = luma(fo[(int) Math.round((lidY + 0.5) * S - 0.5) * W + (int) Math.round((lidX + 0.5) * S - 0.5)]), lb = luma(fb[(int) Math.round((lidY + 0.5) * S - 0.5) * W + (int) Math.round((lidX + 0.5) * S - 0.5)]);
+                    check(lo < 110 && lb > 140, String.format(java.util.Locale.ROOT, "sketch (0.48.5): lids %.2f eye distances apart stay open (upper lid %d) and a blink shuts them (%d there)", Sketch.eyeOpen(nar), lo, lb));
+                }
+                {   // 0.48.5: a pan past the key picture's edge: the room goes on as the edge's mean, not as streaks of the edge's pixels
+                    int[] st2 = new int[w * h]; for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) st2[yy * w + xx] = (yy / 10) % 2 == 0 ? 0xffc03020 : 0xff2040c0;
+                    Sketch.Key kr = Sketch.key(st2, null, w, h, null, null, 0, 0);
+                    int[] pan = Sketch.frame(kr, null, new float[]{-40, 0, 0, 1}, w, h);
+                    // ripple down a column (each row against the mean of the rows 2 above and below): what streaks would show
+                    int xo = (int) Math.round((150 + 0.5) * S - 0.5); double rOut = 0, rEdge = 0; int nR = 0;
+                    for (int Y = (int) (20 * S); Y < (int) (100 * S); Y++, nR++) rOut += Math.abs((pan[Y * W + xo] >> 16 & 255) - ((pan[(Y - 2) * W + xo] >> 16 & 255) + (pan[(Y + 2) * W + xo] >> 16 & 255)) / 2.0);
+                    for (int yy = 20; yy < 100; yy++) rEdge += Math.abs((kr.room[yy * w + w - 1] >> 16 & 255) - ((kr.room[(yy - 2) * w + w - 1] >> 16 & 255) + (kr.room[(yy + 2) * w + w - 1] >> 16 & 255)) / 2.0);
+                    rOut /= nR; rEdge /= 80;
+                    check(rOut < rEdge / 3, String.format(java.util.Locale.ROOT, "sketch (0.48.5): past the key's edge after a pan the room ripples %.2f from row to row; the edge it came from %.2f (streaks)", rOut, rEdge));
+                    check(PuppetDraw.uncovered(new float[]{0, 0, 0, 1}, 80, 107) == 0 && Math.abs(PuppetDraw.uncovered(new float[]{-8, 0, 0, 1}, 80, 107) - 0.1f) < 0.04f
+                          && PuppetDraw.uncovered(new float[]{-4, 0, 0, 1}, 80, 107) < PuppetDraw.PAN_SHARE && PuppetDraw.uncovered(new float[]{-9, 0, 0, 1}, 80, 107) > PuppetDraw.PAN_SHARE,
+                          "pan keys (0.48.5): a shift of 8 of 80 grey pixels leaves " + PuppetDraw.uncovered(new float[]{-8, 0, 0, 1}, 80, 107) + " of the view outside the key; a key above " + PuppetDraw.PAN_SHARE);
+                }
             }
             int[] bt = blue.clone(), bOld = blue.clone(); FacePicture.paste(bt, w, h, fc, fp); FacePicture.paste(bOld, w, h, fc, old);
             int tallTop = -1, oldTop = -1;                                // how far up each reaches: brows at 57, the eyes at 62
