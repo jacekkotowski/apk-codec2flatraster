@@ -36,6 +36,37 @@ final class EdgeColours {
         return java.util.Arrays.copyOf(o, n);
     }
 
+    /** Line sites, then face sites (0.48.1): fixed places of the face from the key's face points (or none), so its shading is kept where it
+     *  has no lines (the owner: the shade on the upper lid under the brow). */
+    static int[] join(int[] a, int[] b) { int[] o = java.util.Arrays.copyOf(a, a.length + b.length); System.arraycopy(b, 0, o, a.length, b.length); return o; }
+
+    /** The number of face sites the sender appended (the packet's first byte): the player uses its own face sites only if it has as many, else
+     *  the line sites alone (the face sites come last, so their colours are simply not read). */
+    static int faces(byte[] d) { return d == null || d.length == 0 ? 0 : d[0] & 255; }
+
+    /** Places on the face (Landmarks.FACE_IDX order, picture pixels): each upper lid under its brow (twice), under each eye, beside the nose,
+     *  the cheeks, the chin, the forehead; -1, -1 outside the picture. */
+    static int[] faceSites(float[] f, int w, int h) {
+        if (f == null || f.length < 60) return new int[0];
+        double lx = (f[0] + f[2]) / 2, ly = (f[1] + f[3]) / 2, rx = (f[4] + f[6]) / 2, ry = (f[5] + f[7]) / 2, ed = Math.hypot(rx - lx, ry - ly);
+        if (ed < 4) return new int[0];
+        double ux = (rx - lx) / ed, uy = (ry - ly) / ed, vx = -uy, vy = ux;                 // along the eyes, and down the face
+        double[][] p = {
+            {(f[18] + f[8]) / 2, (f[19] + f[9]) / 2}, {(f[22] + f[10]) / 2, (f[23] + f[11]) / 2},         // upper lids under the brows (middle)
+            {(f[16] + f[0]) / 2, (f[17] + f[1]) / 2}, {(f[20] + f[6]) / 2, (f[21] + f[7]) / 2},           // and towards the outer corners
+            {f[10] + 0.28 * ed * vx, f[11] + 0.28 * ed * vy}, {f[14] + 0.28 * ed * vx, f[15] + 0.28 * ed * vy},   // under the eyes
+            {f[36] - 0.28 * ed * ux, f[37] - 0.28 * ed * uy}, {f[36] + 0.28 * ed * ux, f[37] + 0.28 * ed * uy},   // beside the nose
+            {f[24] - 0.3 * ed * ux - 0.35 * ed * vx, f[25] - 0.3 * ed * uy - 0.35 * ed * vy}, {f[26] + 0.3 * ed * ux - 0.35 * ed * vx, f[27] + 0.3 * ed * uy - 0.35 * ed * vy},   // cheeks
+            {(f[34] + f[38]) / 2, (f[35] + f[39]) / 2},                                                     // chin
+            {(lx + rx) / 2 - 0.75 * ed * vx, (ly + ry) / 2 - 0.75 * ed * vy}};                               // forehead
+        int[] o = new int[2 * p.length];
+        for (int i = 0; i < p.length; i++) {
+            int x = (int) Math.round(p[i][0]), y = (int) Math.round(p[i][1]); boolean ok = x >= 0 && y >= 0 && x < w && y < h;
+            o[2 * i] = ok ? x : -1; o[2 * i + 1] = ok ? y : -1;
+        }
+        return o;
+    }
+
     private static int[] ycc(int c) { int r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255, y = (r * 3 + g * 6 + b) / 10; return new int[]{y, b - y, r - y}; }
     private static int rgb(int y, int cb, int cr) {
         int r = cr + y, b = cb + y, g = (10 * y - 3 * r - b) / 6;
@@ -45,9 +76,9 @@ final class EdgeColours {
 
     /** The EDGE packet: sites from sites(); col(x, y) the camera's colour there (argb); key the coarse key picture as the player has it (w wide).
      *  Returns null when there are no sites. */
-    static byte[] encode(int[] sites, java.util.function.IntBinaryOperator col, int[] key, int w) {
+    static byte[] encode(int[] sites, int nFace, java.util.function.IntBinaryOperator col, int[] key, int w) {
         if (sites.length == 0) return null;
-        Rc.Enc e = new Rc.Enc(); Rc.Model[] m = models(); int[] prev = new int[3];
+        Rc.Enc e = new Rc.Enc(); e.out.write(nFace); Rc.Model[] m = models(); int[] prev = new int[3];
         for (int i = 0; i < sites.length; i += 2) {
             if (sites[i] < 0) continue;
             int[] v = ycc(col.applyAsInt(sites[i], sites[i + 1])), p = ycc(key[sites[i + 1] * w + sites[i]]);
@@ -62,7 +93,7 @@ final class EdgeColours {
     /** The colours at the sites (argb, 0 for a skipped site), or null for a damaged packet. */
     static int[] decode(byte[] d, int[] sites, int[] key, int w) {
         if (d == null) return null;
-        int[] o = new int[sites.length / 2]; Rc.Dec r = new Rc.Dec(d); Rc.Model[] m = models(); int[] prev = new int[3];
+        int[] o = new int[sites.length / 2]; Rc.Dec r = new Rc.Dec(d, 1); Rc.Model[] m = models(); int[] prev = new int[3];
         for (int i = 0; i < sites.length; i += 2) {
             if (sites[i] < 0) continue;
             int[] p = ycc(key[sites[i + 1] * w + sites[i]]), v = new int[3];
@@ -98,7 +129,7 @@ final class EdgeColours {
         }
         static final class Dec {
             final byte[] d; int pos; long low, range = MASK, code; boolean bad;
-            Dec(byte[] d) { this.d = d; for (int i = 0; i < 4; i++) code = (code << 8) | next(); }
+            Dec(byte[] d, int from) { this.d = d; pos = from; for (int i = 0; i < 4; i++) code = (code << 8) | next(); }
             private int next() { if (pos < d.length) return d[pos++] & 255; if (pos++ > d.length + 4) bad = true; return 0; }
             int get(Model m) {
                 range /= m.tot; long v = ((code - low) & MASK) / range;

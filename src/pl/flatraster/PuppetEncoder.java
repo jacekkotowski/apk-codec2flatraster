@@ -180,7 +180,10 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         if (keyDec == null) keyDec = new Exact(w, h);
         int[] kp = new int[w * h]; if (!keyDec.decode(FrvWriter.KEY, keyData, kp)) return null;
         final byte[] rgba = last.rgba; final int ow = last.ow, oh = last.oh, r = Math.max(1, ow / w);
-        return EdgeColours.encode(EdgeColours.sites(map, ink.mw, ink.mh, ink.s), (x, y) -> {
+        float[] face = null;                                                  // the key's face points as the player will decode them
+        if (last.face != null) { int[] fu = new int[PuppetDraw.SIZES[0] * 2]; put(fu, 0, last.face); face = PuppetDraw.unitsToPixels(fu, 0, PuppetDraw.FACE, true, w); }
+        int[] fs = EdgeColours.faceSites(face, w, h);
+        return EdgeColours.encode(EdgeColours.join(EdgeColours.sites(map, ink.mw, ink.mh, ink.s), fs), fs.length / 2, (x, y) -> {
             int cx = (int) ((x + 0.5) * ow / w), cy = (int) ((y + 0.5) * oh / h); long sr = 0, sg = 0, sb = 0; int n = 0;
             for (int yy = Math.max(0, cy - r); yy <= Math.min(oh - 1, cy + r); yy++) for (int xx = Math.max(0, cx - r); xx <= Math.min(ow - 1, cx + r); xx++) { int o = 4 * (yy * ow + xx); sr += rgba[o] & 255; sg += rgba[o + 1] & 255; sb += rgba[o + 2] & 255; n++; }
             return 0xff000000 | (int) (sr / n) << 16 | (int) (sg / n) << 8 | (int) (sb / n);

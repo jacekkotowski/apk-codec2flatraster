@@ -21,7 +21,7 @@ public class EdgeRun {
         final int[] cm = cam; final int W = w, H = h;
         java.util.function.IntBinaryOperator col = (x, y) -> { long r = 0, g = 0, b = 0; int n = 0; for (int yy = Math.max(0, y - 1); yy <= Math.min(H - 1, y + 1); yy++) for (int xx = Math.max(0, x - 1); xx <= Math.min(W - 1, x + 1); xx++) { int c = cm[yy * W + xx]; r += c >> 16 & 255; g += c >> 8 & 255; b += c & 255; n++; } return 0xff000000 | (int) (r / n) << 16 | (int) (g / n) << 8 | (int) (b / n); };
         int mw = (int) Math.round(Math.sqrt(map.length * (double) w / h)), s = w / mw;
-        int[] sites = EdgeColours.sites(map, mw, map.length / mw, s); byte[] pk = EdgeColours.encode(sites, col, key, w); int[] sc = EdgeColours.decode(pk, sites, key, w);
+        int[] sites = EdgeColours.sites(map, mw, map.length / mw, s); byte[] pk = EdgeColours.encode(sites, 0, col, key, w); int[] sc = EdgeColours.decode(pk, sites, key, w);
         float[] face = null; Path fp = Paths.get(d, "face_" + k + ".txt");
         if (Files.exists(fp)) { String[] t = new String(Files.readAllBytes(fp)).trim().split("\\s+"); face = new float[t.length]; for (int i = 0; i < t.length; i++) face[i] = Float.parseFloat(t[i]); }
         float[] lw = Sketch.lineWeight(map, mw, s, w, h); byte[] pink = Sketch.personInk(lw, mask, face, w, h);

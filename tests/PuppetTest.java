@@ -207,7 +207,8 @@ public class PuppetTest {
                     byte[] pm2 = new byte[w * h]; for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) pm2[yy * w + xx] = (byte) ((xx - 120) * (xx - 120) + (yy - 60) * (yy - 60) < 300 ? 1 : 0);
                     Exact kx = new Exact(w, h); Exact.Coded kc = kx.encode(flat, true); int[] kp2 = new int[w * h]; Exact kd = new Exact(w, h); kd.decode(FrvWriter.KEY, kc.data, kp2); kd.close(); kx.close();
                     Ink ie = new Ink(w, h); ie.person = true; byte[] ik2 = ie.encode(rg, ow2, oh2, pm2, null, 0);
-                    byte[] ep2 = EdgeColours.encode(EdgeColours.sites(ie.map(), ie.mw, ie.mh, ie.s), (qx, qy) -> { int o = 4 * ((qy * oh2 / h) * ow2 + qx * ow2 / w); return 0xff000000 | (rg[o] & 255) << 16 | (rg[o + 1] & 255) << 8 | (rg[o + 2] & 255); }, kp2, w);
+                    float[] kf2 = PuppetDraw.unitsToPixels(java.util.Arrays.copyOf(java.util.stream.IntStream.range(0, 60).map(q -> (int) Math.rint(mo[q] * PuppetDraw.UNITS / w)).toArray(), 64), 0, PuppetDraw.FACE, true, w);
+                    byte[] ep2 = EdgeColours.encode(EdgeColours.join(EdgeColours.sites(ie.map(), ie.mw, ie.mh, ie.s), EdgeColours.faceSites(kf2, w, h)), EdgeColours.faceSites(kf2, w, h).length / 2, (qx, qy) -> { int o = 4 * ((qy * oh2 / h) * ow2 + qx * ow2 / w); return 0xff000000 | (rg[o] & 255) << 16 | (rg[o + 1] & 255) << 8 | (rg[o + 2] & 255); }, kp2, w);
                     byte[] mk2 = PuppetDraw.encodeMask(pm2, w, h); int[][] got = new int[2][];
                     for (int v = 0; v < 2; v++) {
                         ByteArrayOutputStream eb2 = new ByteArrayOutputStream(); FrvWriter ew = new FrvWriter(eb2, FrvWriter.PUPPET, w, h, FrvReader.BITSTREAM, 9);
@@ -269,6 +270,25 @@ public class PuppetTest {
                     }
                 }
                 check(onP[0] == 0 && onP[1] > 30 && nearOut[0] == 0, "ink (0.47): the person's own lines only when asked (Sketch): " + onP[0] + " without, " + onP[1] + " with, " + nearOut[0] + " within 2 pixels of its outline");
+                {   // 0.48.1: shading is not a border; the person's lines are always as seen now
+                    byte[] ramp = scene[0].clone(), ringB = scene[0].clone();
+                    for (int yy = 0; yy < oh; yy++) for (int xx = 0; xx < ow; xx++) {
+                        int mi = (yy * h / oh) * w + xx * w / ow; if (inkMask[mi] == 0) continue; int o = 4 * (yy * ow + xx);
+                        ramp[o] = ramp[o + 1] = ramp[o + 2] = (byte) (100 + Math.max(0, Math.min(60, (xx - 200) * 60 / 24)));   // a soft ramp over 12 map pixels
+                        ringB[o] = ringB[o + 1] = ringB[o + 2] = (byte) (Math.abs(Math.hypot(xx - 220, yy - 110) - 14) < 2 ? 118 : 140);   // the ring 30 frame pixels higher
+                    }
+                    Ink re = new Ink(w, h); re.person = true; Ink.Reader rpr = new Ink.Reader(w, h); rpr.key(); byte[] rm = rpr.decode(re.encode(ramp, ow, oh, inkMask, null, 0)); rpr.close();
+                    int onRamp = 0; for (int q = 0; rm != null && q < rm.length; q++) if (rm[q] != 0 && inkMask[q] != 0) onRamp++;
+                    Ink me = new Ink(w, h); me.person = true; Ink.Reader mr = new Ink.Reader(w, h);
+                    mr.key(); mr.decode(me.encode(faint, ow, oh, inkMask, null, 0)); mr.key(); byte[] mm = mr.decode(me.encode(ringB, ow, oh, inkMask, new float[]{0, 0, 0, 1}, 80)); mr.close();
+                    int atOld = 0, atNew = 0;
+                    for (int q = 0; mm != null && q < mm.length; q++) if (mm[q] != 0 && inkMask[q] != 0) {
+                        double fx = (q % w + 0.5) * ow / w, fy = (q / w + 0.5) * oh / h;
+                        if (Math.abs(Math.hypot(fx - 220, fy - 140) - 14) < 4 && Math.abs(Math.hypot(fx - 220, fy - 110) - 14) >= 4) atOld++;
+                        if (Math.abs(Math.hypot(fx - 220, fy - 110) - 14) < 4) atNew++;
+                    }
+                    check(onRamp == 0 && atNew > 20 && atOld == 0, "ink (0.48.1): soft shading on the person gives " + onRamp + " line pixels; the person moved: " + atNew + " at the new place, " + atOld + " left at the old");
+                }
                 Ink.Reader lost = new Ink.Reader(w, h); lost.key(); byte[] noInk = lost.decode(p2); lost.close();
                 check(noInk == null, "ink: a change without the key before it draws no lines (never lines from a wrong base)");
                 int keepLines = PuppetDraw.lines; PuppetDraw.lines = 0; int[][] fr = new int[2][];
@@ -421,7 +441,7 @@ public class PuppetTest {
                     byte[] lm = new byte[w * h]; for (int yy = 0; yy < h; yy++) lm[yy * w + 80] = 1;
                     int[] grey = new int[w * h]; java.util.Arrays.fill(grey, 0xff808080);
                     int[] st = EdgeColours.sites(lm, w, h, 1);
-                    byte[] ep = EdgeColours.encode(st, (qx, qy) -> qx < 80 ? 0xffc03020 : 0xff2040c0, grey, w); int[] sc = EdgeColours.decode(ep, st, grey, w);
+                    byte[] ep = EdgeColours.encode(st, 0, (qx, qy) -> qx < 80 ? 0xffc03020 : 0xff2040c0, grey, w); int[] sc = EdgeColours.decode(ep, st, grey, w);
                     int worst = 0, nS = 0;
                     for (int j2 = 0; sc != null && j2 < sc.length; j2++) if (st[2 * j2] >= 0) { nS++; int want = st[2 * j2] < 80 ? 0xffc03020 : 0xff2040c0; for (int q = 0; q < 24; q += 8) worst = Math.max(worst, Math.abs((sc[j2] >> q & 255) - (want >> q & 255))); }
                     check(sc != null && nS >= 2 * (h / EdgeColours.step) && worst <= 16 && ep.length < nS, "diffusion colours (0.48): " + nS + " sites beside a line in " + (ep == null ? -1 : ep.length) + " B, each colour within " + worst + " of the camera's");
@@ -429,6 +449,14 @@ public class PuppetTest {
                     int L = (h / 2) * w + 77, Rr = (h / 2) * w + 83;   // beside the line; further away the coarse key rules
                     check(dc[3 * L] > dc[3 * L + 2] + 80 && dc[3 * Rr + 2] > dc[3 * Rr] + 80 && Math.abs(oc[3 * L] - oc[3 * L + 2]) < 5,
                           String.format(java.util.Locale.ROOT, "diffusion colours (0.48): red stays left of the line (%.0f against blue %.0f), blue right (%.0f against red %.0f); the key alone gives grey", dc[3 * L], dc[3 * L + 2], dc[3 * Rr + 2], dc[3 * Rr]));
+                    // 0.48.1: face sites: no lines at all, a brown shade on the face; the key's face points place colours on the upper lids and elsewhere
+                    float[] ff = realFace(80, 66); byte[] nol = new byte[w * h];
+                    int[] fs = EdgeColours.join(EdgeColours.sites(nol, w, h, 1), EdgeColours.faceSites(ff, w, h)); int nf = 0; for (int q = 0; q < fs.length; q += 2) if (fs[q] >= 0) nf++;
+                    byte[] fe = EdgeColours.encode(fs, fs.length / 2, (qx, qy) -> 0xff704830, grey, w); int[] fcs = EdgeColours.decode(fe, fs, grey, w);
+                    float[] lw3 = Sketch.lineWeight(nol, w, 1, w, h), fd = Sketch.colour(grey, null, false, w, h, lw3, fs, fcs);
+                    int lid = fs[1] * w + fs[0], lidY = fs[1], browY = Math.round(ff[17]), eyeY = Math.round(ff[9]);
+                    check(nf >= 10 && fe.length <= 24 && lidY > browY && lidY < eyeY && fd[3 * lid] > fd[3 * lid + 2] + 40,
+                          String.format(java.util.Locale.ROOT, "diffusion colours (0.48.1): %d face sites in %d B; the upper lid (y %d, brow %d, lid %d) keeps its shade (red %.0f, blue %.0f)", nf, fe.length, lidY, browY, eyeY, fd[3 * lid], fd[3 * lid + 2]));
                 }
                 int edge = 255; for (double xx = 44; xx <= 56; xx += 0.25) edge = Math.min(edge, luma(at.apply(xx, 75.0)));
                 int room = at.apply(5.0, 5.0);

@@ -35,6 +35,15 @@
 #ifndef INK_P_MIN
 #define INK_P_MIN 8
 #endif
+#ifndef INK_P_D
+#define INK_P_D 10        /* a person's edge needs this much contrast across it (smoothed grey, range over 5 map pixels to each side) */
+#endif
+#ifndef INK_P_S10
+#define INK_P_S10 4       /* ... with at least this part of it (tenths) within 1 pixel to each side: a border, not shading (the owner on 0.48: */
+#endif                    /* folds of skin, shading and freckles are not edges) */
+#ifndef INK_P_LEN
+#define INK_P_LEN 10      /* a fragment on the person shorter than this is dropped (hairs, freckles) */
+#endif
 
 static const uint8_t INK_PAL[6] = {0, 0, 0, 255, 255, 255};
 
@@ -100,6 +109,15 @@ static inline void ink_canny(const uint8_t *g, uint8_t *e, int w, int h, const u
         if (ay < ax * T1) keep = m > mag[i - 1] && m >= mag[i + 1];
         else if (ay > ax * T2) keep = m > mag[i - w] && m >= mag[i + w];
         else { int s = (gx[i] ^ gy[i]) < 0 ? -1 : 1; keep = m > mag[i - w - s] && m > mag[i + w + s]; }
+        if (keep && rg == 2) {                                        /* the person: a border, not shading (contrast and sharpness across it) */
+            float gl = sqrtf((float)gx[i] * gx[i] + (float)gy[i] * gy[i]), nx = gx[i] / gl, ny = gy[i] / gl;
+            int lo1 = 255, hi1 = 0, lo5 = 255, hi5 = 0;                /* brightness range across the edge over 3 and over 11 pixels: a border or a */
+            for (int t = -5; t <= 5; t++) {                            /* thin line (a glasses frame) has most of it within 3, shading spreads it out */
+                int v = ink_at(g, w, h, (int)lrintf(x + t * nx), (int)lrintf(y + t * ny));
+                if (v < lo5) lo5 = v; if (v > hi5) hi5 = v; if (t >= -1 && t <= 1) { if (v < lo1) lo1 = v; if (v > hi1) hi1 = v; }
+            }
+            keep = hi5 - lo5 >= INK_P_D && 10 * (hi1 - lo1) >= INK_P_S10 * (hi5 - lo5);
+        }
         if (keep) e[i] = m > hi ? 2 : 1;
     }
     int *stack = (int *)malloc(n * sizeof(int)); if (!stack) { memset(e, 0, n); return; }
@@ -168,6 +186,26 @@ static inline void ink_drop_short(uint8_t *e, int w, int h, int len) {
     free(seen); free(stack);
 }
 
+/* Drops fragments shorter than len that touch region value want (the person's own short fragments). */
+static inline void ink_drop_short_in(uint8_t *e, int w, int h, int len, const uint8_t *region, int want) {
+    size_t n = (size_t)w * h;
+    int *stack = (int *)malloc(n * sizeof(int) * 2); if (!stack) return;
+    int *comp = stack + n; uint8_t *seen = (uint8_t *)calloc(n, 1); if (!seen) { free(stack); return; }
+    for (size_t s = 0; s < n; s++) {
+        if (!e[s] || seen[s]) continue;
+        int sp = 0, nc = 0, in = 0; stack[sp++] = (int)s; seen[s] = 1;
+        while (sp > 0) {
+            int i = stack[--sp], x = i % w, y = i / w; comp[nc++] = i; if (region[i] == want) in = 1;
+            for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+                int xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+                int j = yy * w + xx; if (e[j] && !seen[j]) { seen[j] = 1; stack[sp++] = j; }
+            }
+        }
+        if (in && nc < len) for (int i = 0; i < nc; i++) e[comp[i]] = 0;
+    }
+    free(seen); free(stack);
+}
+
 /* The room's edges, thinned, before the length rule: grey w x h, mask w x h (1 = person). scratch: 8*w*h bytes. */
 static inline void ink_edges(const uint8_t *grey, const uint8_t *mask, int w, int h, uint8_t *e, uint8_t *scratch) {
     size_t n = (size_t)w * h; uint8_t *sm = scratch, *pm = scratch + n, *cs = scratch + 2 * n;
@@ -181,7 +219,9 @@ static inline void ink_edges(const uint8_t *grey, const uint8_t *mask, int w, in
     } else if (mask) { ink_dilate(mask, pm, w, h); for (size_t i = 0; i < n; i++) pm[i] = !pm[i]; }      /* pm: the room */
     ink_canny(sm, e, w, h, mask ? pm : NULL, cs);
     if (mask) for (size_t i = 0; i < n; i++) if (!pm[i]) e[i] = 0;
+    if (whole) memcpy(cs, pm, n);                                     /* the regions, kept past the thinning (which uses pm) */
     ink_thin(e, w, h, pm);
+    if (whole) ink_drop_short_in(e, w, h, INK_P_LEN, cs, 2);
 }
 
 /* The kept map: old lines (moved) the frame still supports, plus new fragments of at least len pixels away from them. scratch: 2*w*h. */
@@ -213,6 +253,8 @@ static inline int ink_encode(const uint8_t *grey, const uint8_t *mask, int w, in
         int8_t p[4]; flatmove_best(prev, fresh, w, h, guess, p, scratch);
         flatmove_apply(prev, moved, w, h, p);
         ink_keep(moved, fresh, w, h, len, kept, scratch);
+        if (mask) for (size_t i = 0; i < n; i++) if (mask[i] == 2) kept[i] = fresh[i];   /* the person moves on its own: its lines always as seen now
+                                                                      (0.48.1: kept lines broke up the glasses after the first key) */
         b[0] = 1; int head = flatmove_put(p, b + 1);
         int m = flatcode_encode_delta(moved, kept, w, h, 2, NULL, b + 1 + head, cap - 1 - head);
         if (m >= 0) nb = 1 + head + m;
