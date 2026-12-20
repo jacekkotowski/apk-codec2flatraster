@@ -24,7 +24,7 @@ import java.io.OutputStream;
  * All numbers are big-endian. Each packet can be checked alone, so a damaged part costs only itself.
  */
 final class FrvWriter implements Closeable {
-    static final int VERSION = 2, VERSION_EXACT = 3, VERSION_SHORT = 4, VERSION_MOVED = 5, VERSION_TURNED = 6, VERSION_POSED = 7, HEADER = 14, OVERHEAD = 12;   // 3: Exact files of 0.18 and Puppet files of 0.19 (long packets); 4: codecs 3 and 4 with short packets; 5 (0.34): as 4, and an Exact DELTA packet starts with the shift it is coded against (two signed bytes); 6 (0.35): with shift, turn and zoom (four signed bytes, jni/flatmove.h); 7 (0.36, Puppet only): the points' third object has two points, the background's shift, turn and zoom (PuppetDraw.camToUnits)
+    static final int VERSION = 2, VERSION_EXACT = 3, VERSION_SHORT = 4, VERSION_MOVED = 5, VERSION_TURNED = 6, VERSION_POSED = 7, VERSION_COARSE = 8, HEADER = 14, OVERHEAD = 12;   // 3: Exact files of 0.18 and Puppet files of 0.19 (long packets); 4: codecs 3 and 4 with short packets; 5 (0.34): as 4, and an Exact DELTA packet starts with the shift it is coded against (two signed bytes); 6 (0.35): with shift, turn and zoom (four signed bytes, jni/flatmove.h); 7 (0.36, Puppet only): the points' third object has two points, the background's shift, turn and zoom (PuppetDraw.camToUnits); 8 (0.48.3, Puppet only): the face's and body's points in coarser steps (Points)
     static final int SYNC0 = 0xF5, SYNC1 = 0x7A;
     static final int CONFIG = 1, KEY = 2, DELTA = 3, AUDIO = 4, POINTS = 5, FACE = 6, MASK = 7, MOUTH = 8, INK = 9, EDGE = 10;   // EDGE (0.48, Sketch): the colours beside the lines, after the key's INK packet (EdgeColours).   // INK (0.43, Puppet): the background's lines, after the key's MASK packet (Ink, jni/ink.h). MOUTH (0.42, Puppet): the mouth between the picture before and this one, after this picture's POINTS packet (MouthTrack)
       // FACE (0.31, Puppet): the face picture of the key before it, after the key's first POINTS packet (FacePicture); first byte the canvas shape (FacePicture.SHAPE); from 0.32 also album entries (first byte 128 + the shape, after their picture's POINTS packet, FaceAlbum); MASK (0.37, Puppet): the person mask of the key picture before it, right after the KEY (PuppetDraw.encodeMask: a two-colour map coded as a key picture); older players skip what they don't know
@@ -45,7 +45,7 @@ final class FrvWriter implements Closeable {
     FrvWriter(OutputStream o, int codec, int width, int height, int bitstream, int q) throws IOException {
         out = o;
         shortPackets = codec >= EXACT;
-        byte[] h = {'F', 'R', 'V', '1', (byte) (codec == PUPPET ? VERSION_POSED : codec >= EXACT ? VERSION_TURNED : VERSION), (byte) codec, (byte) (width >> 8), (byte) width, (byte) (height >> 8), (byte) height, (byte) bitstream, (byte) q, 0, 0};
+        byte[] h = {'F', 'R', 'V', '1', (byte) (codec == PUPPET ? VERSION_COARSE : codec >= EXACT ? VERSION_TURNED : VERSION), (byte) codec, (byte) (width >> 8), (byte) width, (byte) (height >> 8), (byte) height, (byte) bitstream, (byte) q, 0, 0};
         int c = crc16(h, 0, 12);
         h[12] = (byte) (c >> 8); h[13] = (byte) c;
         out.write(h); bytes = HEADER;

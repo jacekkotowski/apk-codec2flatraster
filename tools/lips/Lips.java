@@ -22,7 +22,7 @@ public class Lips {
         }
         List<FrvReader.Packet> list = new ArrayList<>(r.packets);
         list.sort((x, y) -> Long.compare(x.timeMs, y.timeMs));
-        Points pd = new Points(PuppetDraw.SIZES);
+        Points pd = new Points(PuppetDraw.SIZES, r.version >= FrvWriter.VERSION_COARSE);
         try (PrintWriter out = new PrintWriter(a[2])) {
             out.println("t,gap_in,gap_out,width,eyes,key");
             boolean first = false;

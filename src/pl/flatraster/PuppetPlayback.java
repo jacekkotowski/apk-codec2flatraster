@@ -27,7 +27,7 @@ final class PuppetPlayback implements java.io.Closeable {
         w = r.width; h = r.height;
         List<FrvReader.Packet> list = new ArrayList<>(r.packets);
         list.sort((a, b) -> Long.compare(a.timeMs, b.timeMs));              // stable: a key picture stays before the points that share its time
-        Exact ex = new Exact(w, h); Points pd = new Points(PuppetDraw.SIZES); Ink.Reader ink = new Ink.Reader(w, h);
+        Exact ex = new Exact(w, h); Points pd = new Points(PuppetDraw.SIZES, r.version >= FrvWriter.VERSION_COARSE); Ink.Reader ink = new Ink.Reader(w, h);
         try {
             int[] px = new int[w * h]; Seg cur = null;
             for (FrvReader.Packet p : list) {

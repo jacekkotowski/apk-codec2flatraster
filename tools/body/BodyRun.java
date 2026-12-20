@@ -15,7 +15,7 @@ public class BodyRun {
         list.sort((x, y) -> Long.compare(x.timeMs, y.timeMs));
         String[] names = {"a as now", "b squares " + Math.max(2, B / 3), "c rounded r2", "d rounded r3", "e squares " + B, "f one colour", "g head+body sq " + Math.max(2, B / 3), "h person one colour", "i 0.45: face area coarse " + B, "j sketch: person squares " + B};
         long[] tot = new long[10]; int keys = 0; double personSh = 0, headSh = 0;
-        Points pd = new Points(PuppetDraw.SIZES);
+        Points pd = new Points(PuppetDraw.SIZES, r.version >= FrvWriter.VERSION_COARSE);
         int[] px = new int[w * h]; byte[] mask = null; boolean want = false; long sum0 = 0; FrvReader.Packet pend = null; int[] cover = null; int coverEd = 0;
         try (Exact ex = new Exact(w, h)) {
             for (FrvReader.Packet p : list) {

@@ -125,7 +125,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
             } else if (last.mask != null) {
                 pm = pictureMask(last); byte[] lev = pm;
                 if (last.face != null) {                                   // the face picture first (0.45): what it covers is not sent twice
-                    int[] fu = new int[PuppetDraw.SIZES[0] * 2]; put(fu, 0, last.face);
+                    int[] fu = new int[PuppetDraw.SIZES[0] * 2]; put(fu, 0, last.face); points.round(new int[]{1, 0, 0}, fu);
                     FacePicture.Built fb = FacePicture.build(last.rgba, last.ow, last.oh, PuppetDraw.unitsToPixels(fu, 0, PuppetDraw.FACE, true, w), w, h, FacePicture.SHAPE, pm);
                     if (fb != null) {
                         facePacket = fb.packet; lev = pm.clone(); boolean[] cv = FacePicture.covers(fb, w, h);
@@ -158,7 +158,9 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         u = put(units, u, last.face);
         u = put(units, u, last.body);
         PuppetDraw.camToUnits(backgroundMove(), Math.max(1, last.gw), units, u); u += 4;   // how the background moved (shift, turn, zoom) since the key picture
-        byte[] b = points.encode(present, units.length == 0 ? new int[2] : java.util.Arrays.copyOf(units, Math.max(2, u)));
+        int[] cu = units.length == 0 ? new int[2] : java.util.Arrays.copyOf(units, Math.max(2, u));
+        byte[] b = points.encode(present, cu);                                // cu comes back as the player will decode it (coarse steps, 0.48.3)
+        System.arraycopy(cu, 0, units, 0, Math.min(u, cu.length));
         if (b == null) throw new java.io.IOException("the points could not be coded");
         sink.video(FrvWriter.POINTS, timeMs, b);
         pointsBytes += b.length; pictures++;
@@ -189,7 +191,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         int[] kp = new int[w * h]; if (!keyDec.decode(FrvWriter.KEY, keyData, kp)) return null;
         final byte[] rgba = last.rgba; final int ow = last.ow, oh = last.oh, r = Math.max(1, ow / w);
         float[] face = null;                                                  // the key's face points as the player will decode them
-        if (last.face != null) { int[] fu = new int[PuppetDraw.SIZES[0] * 2]; put(fu, 0, last.face); face = PuppetDraw.unitsToPixels(fu, 0, PuppetDraw.FACE, true, w); }
+        if (last.face != null) { int[] fu = new int[PuppetDraw.SIZES[0] * 2]; put(fu, 0, last.face); points.round(new int[]{1, 0, 0}, fu); face = PuppetDraw.unitsToPixels(fu, 0, PuppetDraw.FACE, true, w); }
         int[] fs = EdgeColours.faceSites(face, w, h);
         return EdgeColours.encode(EdgeColours.join(EdgeColours.sites(map, ink.mw, ink.mh, ink.s), fs), fs.length / 2, (x, y) -> {
             int cx = (int) ((x + 0.5) * ow / w), cy = (int) ((y + 0.5) * oh / h); long sr = 0, sg = 0, sb = 0; int n = 0;

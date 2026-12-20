@@ -46,7 +46,7 @@ public class PuppetTest {
         float[][] pos = {new float[60], new float[16]};
         for (int i = 0; i < 30; i++) { pos[0][2 * i] = 70 + 3 * (i % 6); pos[0][2 * i + 1] = 40 + 3 * (i / 6); }
         for (int i = 0; i < 8; i++) { pos[1][2 * i] = 60 + 6 * (i % 4); pos[1][2 * i + 1] = 60 + 8 * (i / 4); }
-        List<int[]> units = new ArrayList<>(); List<int[]> present = new ArrayList<>();
+        List<int[]> units = new ArrayList<>(); List<int[]> present = new ArrayList<>(); int maxStep = 0;
         int pointBytes = 0, keys = 0;
         for (int t = 0; t < n; t++) {
             java.nio.ByteBuffer y = java.nio.ByteBuffer.allocateDirect(320 * 240), u = java.nio.ByteBuffer.allocateDirect(320 * 240 / 4), v = java.nio.ByteBuffer.allocateDirect(320 * 240 / 4);
@@ -61,15 +61,15 @@ public class PuppetTest {
             for (int o = 0; o < 2; o++) if (pr[o] == 1) for (int i = 0; i < pos[o].length; i++) un[k++] = Math.max(0, Math.min(1023, (int) Math.rint(pos[o][i] * PuppetDraw.UNITS / w)));
             un[k++] = 512 + (int) Math.round(20 * Math.sin(t / 7.0)); un[k++] = 512 - (int) Math.round(12 * Math.sin(t / 5.0));   // the background shift (units)
             un[k++] = 512 + (int) Math.round(30 * Math.sin(t / 9.0)); un[k++] = 512 + (int) Math.round(15 * Math.cos(t / 6.0));   // turn and zoom (units)
-            byte[] b = enc.encode(pr, java.util.Arrays.copyOf(un, Math.max(2, k)));
+            int[] cpu = java.util.Arrays.copyOf(un, Math.max(2, k)); byte[] b = enc.encode(pr, cpu);   // cpu: as the player will decode it (0.48.3: coarse steps)
             if (b == null) check(false, "frame " + t + " points coded");
             wr.write(FrvWriter.POINTS, tm, b, 0, b.length); pointBytes += b.length;
-            units.add(java.util.Arrays.copyOf(un, k)); present.add(pr);
+            for (int q = 0; q < k; q++) maxStep = Math.max(maxStep, Math.abs(cpu[q] - un[q])); units.add(java.util.Arrays.copyOf(cpu, k)); present.add(pr);
         }
         wr.close();
         byte[] file = bo.toByteArray();
         FrvReader rd = new FrvReader(file);
-        check(file[4] == 7 && rd.codec == FrvWriter.PUPPET && rd.skippedBytes == 0, "file is version 7 with codec Puppet, nothing skipped");
+        check(file[4] == 8 && rd.codec == FrvWriter.PUPPET && rd.skippedBytes == 0, "file is version 8 with codec Puppet, nothing skipped");
         Exact dec = new Exact(w, h); Points pd = new Points(PuppetDraw.SIZES);
         int[] px = new int[w * h]; int t = -1; boolean allSame = true, drawn = true, have = false; int shown = 0;
         for (FrvReader.Packet p : rd.packets) {
@@ -84,7 +84,7 @@ public class PuppetTest {
             shown++;
         }
         check(have && shown == n, "all " + n + " pictures reach the drawing");
-        check(allSame, "decoded points identical to the encoded ones, objects that vanish included");
+        check(allSame && maxStep > 0 && maxStep <= 2, "decoded points identical to what the encoder says it sent, objects that vanish included; coarse steps move a point by at most " + maxStep + " units (0.48.3)");
         check(drawn, "the drawing has the orange puppet frame and differs from the key picture");
         // two small checks of the drawing: points far outside the picture do not crash it; a missing object leaves just the key picture
         PuppetDraw.draw(null, w, h, new float[60], new float[]{-500, 900, 3000, -20, 1e9f, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
