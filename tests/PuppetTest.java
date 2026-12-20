@@ -444,6 +444,8 @@ public class PuppetTest {
                     byte[] ep = EdgeColours.encode(st, 0, (qx, qy) -> qx < 80 ? 0xffc03020 : 0xff2040c0, grey, w); int[] sc = EdgeColours.decode(ep, st, grey, w);
                     int worst = 0, nS = 0;
                     for (int j2 = 0; sc != null && j2 < sc.length; j2++) if (st[2 * j2] >= 0) { nS++; int want = st[2 * j2] < 80 ? 0xffc03020 : 0xff2040c0; for (int q = 0; q < 24; q += 8) worst = Math.max(worst, Math.abs((sc[j2] >> q & 255) - (want >> q & 255))); }
+                    byte[] old48 = java.util.Arrays.copyOfRange(ep, 1, ep.length); int[] so = EdgeColours.decode(old48, st, grey, w);
+                    check(EdgeColours.faces(old48) >= 0 || java.util.Arrays.equals(so, sc), "diffusion colours (0.48.1): a packet made by 0.48 (no count byte, first byte " + (old48[0] & 255) + ") gives the same colours");
                     check(sc != null && nS >= 2 * (h / EdgeColours.step) && worst <= 16 && ep.length < nS, "diffusion colours (0.48): " + nS + " sites beside a line in " + (ep == null ? -1 : ep.length) + " B, each colour within " + worst + " of the camera's");
                     float[] lw2 = Sketch.lineWeight(lm, w, 1, w, h), dc = Sketch.colour(grey, null, false, w, h, lw2, st, sc), oc = Sketch.colour(grey, null, false, w, h, lw2, null, null);
                     int L = (h / 2) * w + 77, Rr = (h / 2) * w + 83;   // beside the line; further away the coarse key rules

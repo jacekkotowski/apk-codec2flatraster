@@ -42,7 +42,9 @@ final class EdgeColours {
 
     /** The number of face sites the sender appended (the packet's first byte): the player uses its own face sites only if it has as many, else
      *  the line sites alone (the face sites come last, so their colours are simply not read). */
-    static int faces(byte[] d) { return d == null || d.length == 0 ? 0 : d[0] & 255; }
+    static int faces(byte[] d) { int v = d == null || d.length == 0 ? -1 : d[0] & 255; return v == 0 || v == FACE_SITES ? v : -1; }
+    /** faceSites' count. A first byte other than 0 or this: a packet made by 0.48, without the byte (read as such, without face sites). */
+    static final int FACE_SITES = 12;
 
     /** Places on the face (Landmarks.FACE_IDX order, picture pixels): each upper lid under its brow (twice), under each eye, beside the nose,
      *  the cheeks, the chin, the forehead; -1, -1 outside the picture. */
@@ -59,7 +61,7 @@ final class EdgeColours {
             {f[24] - 0.3 * ed * ux - 0.35 * ed * vx, f[25] - 0.3 * ed * uy - 0.35 * ed * vy}, {f[26] + 0.3 * ed * ux - 0.35 * ed * vx, f[27] + 0.3 * ed * uy - 0.35 * ed * vy},   // cheeks
             {(f[34] + f[38]) / 2, (f[35] + f[39]) / 2},                                                     // chin
             {(lx + rx) / 2 - 0.75 * ed * vx, (ly + ry) / 2 - 0.75 * ed * vy}};                               // forehead
-        int[] o = new int[2 * p.length];
+        int[] o = new int[2 * FACE_SITES];
         for (int i = 0; i < p.length; i++) {
             int x = (int) Math.round(p[i][0]), y = (int) Math.round(p[i][1]); boolean ok = x >= 0 && y >= 0 && x < w && y < h;
             o[2 * i] = ok ? x : -1; o[2 * i + 1] = ok ? y : -1;
@@ -93,7 +95,7 @@ final class EdgeColours {
     /** The colours at the sites (argb, 0 for a skipped site), or null for a damaged packet. */
     static int[] decode(byte[] d, int[] sites, int[] key, int w) {
         if (d == null) return null;
-        int[] o = new int[sites.length / 2]; Rc.Dec r = new Rc.Dec(d, 1); Rc.Model[] m = models(); int[] prev = new int[3];
+        int[] o = new int[sites.length / 2]; Rc.Dec r = new Rc.Dec(d, faces(d) >= 0 ? 1 : 0); Rc.Model[] m = models(); int[] prev = new int[3];
         for (int i = 0; i < sites.length; i += 2) {
             if (sites[i] < 0) continue;
             int[] p = ycc(key[sites[i + 1] * w + sites[i]]), v = new int[3];
