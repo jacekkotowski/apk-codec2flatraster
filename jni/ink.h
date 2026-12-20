@@ -44,6 +44,10 @@
 #ifndef INK_P_LEN
 #define INK_P_LEN 10      /* a fragment on the person shorter than this is dropped (hairs, freckles) */
 #endif
+#ifndef INK_R_BLUR
+#define INK_R_BLUR 2      /* Sketch (0.48.2): the room's grey blurred (box of this radius, twice) before its edges are found, so texture goes and */
+#endif                    /* outlines stay (the owner: "the background is messy", clothes on hangers drew as hatching; on the clips -61% room line */
+                          /* pixels, -47% first-key line bytes, person unchanged; a fragment length of 30 gave -18%, dropping crowded pixels broke outlines) */
 
 static const uint8_t INK_PAL[6] = {0, 0, 0, 255, 255, 255};
 
@@ -206,6 +210,25 @@ static inline void ink_drop_short_in(uint8_t *e, int w, int h, int len, const ui
     free(seen); free(stack);
 }
 
+/* g blurred where region == 1 (box of radius r, twice, over room pixels only so the person does not bleed in). */
+static inline void ink_room_blur(uint8_t *g, const uint8_t *region, int w, int h, int r) {
+    size_t n = (size_t)w * h; int *t = (int *)malloc(2 * n * sizeof(int)); if (!t) return; int *c = t + n;
+    for (int pass = 0; pass < 2; pass++) for (int dir = 0; dir < 2; dir++) {
+        int len = dir ? h : w, lines = dir ? w : h;
+        for (int L = 0; L < lines; L++) {
+            int sv = 0, sc = 0;
+            for (int k = -r; k < len + r; k++) {
+                int a = k + r, b = k - r - 1;
+                if (a < len) { size_t i = dir ? (size_t)a * w + L : (size_t)L * w + a; if (region[i] == 1) { sv += g[i]; sc++; } }
+                if (b >= 0) { size_t i = dir ? (size_t)b * w + L : (size_t)L * w + b; if (region[i] == 1) { sv -= g[i]; sc--; } }
+                if (k >= 0 && k < len) { size_t i = dir ? (size_t)k * w + L : (size_t)L * w + k; t[i] = sv; c[i] = sc; }
+            }
+        }
+        for (size_t i = 0; i < n; i++) if (region[i] == 1 && c[i] > 0) g[i] = (uint8_t)(t[i] / c[i]);
+    }
+    free(t);
+}
+
 /* The room's edges, thinned, before the length rule: grey w x h, mask w x h (1 = person). scratch: 8*w*h bytes. */
 static inline void ink_edges(const uint8_t *grey, const uint8_t *mask, int w, int h, uint8_t *e, uint8_t *scratch) {
     size_t n = (size_t)w * h; uint8_t *sm = scratch, *pm = scratch + n, *cs = scratch + 2 * n;
@@ -216,6 +239,7 @@ static inline void ink_edges(const uint8_t *grey, const uint8_t *mask, int w, in
         for (size_t i = 0; i < n; i++) in[i] = !mask[i];
         ink_dilate(mask, out, w, h); ink_dilate(in, pm, w, h);
         for (size_t i = 0; i < n; i++) pm[i] = out[i] && pm[i] ? 0 : mask[i] ? 2 : 1;
+        if (INK_R_BLUR > 0) ink_room_blur(sm, pm, w, h, INK_R_BLUR);
     } else if (mask) { ink_dilate(mask, pm, w, h); for (size_t i = 0; i < n; i++) pm[i] = !pm[i]; }      /* pm: the room */
     ink_canny(sm, e, w, h, mask ? pm : NULL, cs);
     if (mask) for (size_t i = 0; i < n; i++) if (!pm[i]) e[i] = 0;

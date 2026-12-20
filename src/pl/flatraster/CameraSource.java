@@ -95,7 +95,7 @@ final class CameraSource {
                     if (best == null || (long) s.getWidth() * s.getHeight() < (long) best.getWidth() * best.getHeight()) best = s;
                 }
                 if (best == null) best = new Size(640, 480);
-                reader = ImageReader.newInstance(best.getWidth(), best.getHeight(), ImageFormat.YUV_420_888, 2);
+                reader = ImageReader.newInstance(best.getWidth(), best.getHeight(), ImageFormat.YUV_420_888, 4);   // one held by the picture thread, the others for the frames between pictures
                 imgW = best.getWidth(); imgH = best.getHeight();
                 // Face boxes come from the camera's own chip with each frame: no work for the app.
                 Rect active = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
@@ -152,6 +152,14 @@ final class CameraSource {
         });
     }
 
+    /** The pictures are made on their own thread (0.48.2): at 360 x 480 a picture takes about 200 ms, and while the camera thread made it no frame
+     *  between pictures reached listener.extra, so the mouth between pictures got nothing. A frame due while a picture is still being made is
+     *  passed on as a frame between pictures; the next free frame is the picture. */
+    private final java.util.concurrent.ExecutorService picThread = java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "picture"));
+    private final java.util.concurrent.atomic.AtomicBoolean picBusy = new java.util.concurrent.atomic.AtomicBoolean();
+    /** True while a picture is being made (camera thread: exact; the frame passed to extra was taken while it is made). */
+    boolean pictureBusy() { return picBusy.get(); }
+
     private void onImage(ImageReader r) {
         Image img = null;
         try {
@@ -160,11 +168,19 @@ final class CameraSource {
             long now = System.nanoTime();
             int rot = front ? (sensorDegrees + deviceDegrees) % 360 : (sensorDegrees - deviceDegrees + 360) % 360;
             long taken = takenNs(img, now);
-            if (!pacer.take(taken, fps)) { // not due yet: the frame is joined into the next picture, or dropped
+            if (picBusy.get() || !pacer.take(taken, fps)) { // not due yet, or the picture before is still being made: joined into the next picture, or dropped
                 if (gather || minRate > 0) listener.extra(img, rot, false, taken, faceRect);
                 return;
             }
-            listener.frame(img, rot, false, taken, faces, faceRect); // front camera is not mirrored: the recording shows the scene as it is
+            final Image im = img; final int[] fa = faces, fr = faceRect; final int ro = rot;
+            picBusy.set(true); img = null;                                 // the picture thread closes it
+            try {
+                picThread.execute(() -> {
+                    try { if (!closed) listener.frame(im, ro, false, taken, fa, fr); }   // front camera is not mirrored: the recording shows the scene as it is
+                    catch (IllegalStateException ignored) {}
+                    finally { im.close(); picBusy.set(false); }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException e) { im.close(); picBusy.set(false); }
         } catch (IllegalStateException ignored) {
         } finally { if (img != null) img.close(); }
     }
@@ -238,6 +254,8 @@ final class CameraSource {
     void close() {
         closed = true;
         handler.post(() -> {
+            picThread.shutdown();                                              // the picture being made finishes before its frame's buffers go
+            try { picThread.awaitTermination(3, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
             try { if (session != null) session.close(); } catch (Exception ignored) {}
             try { if (device != null) device.close(); } catch (Exception ignored) {}
             try { if (reader != null) reader.close(); } catch (Exception ignored) {}

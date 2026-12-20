@@ -82,7 +82,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
     private int fw, fh, fk;
     private byte[] i420;
     private int[] argb;
-    private PictureEncoder enc;
+    private volatile PictureEncoder enc;
     private FrvWriter writer;
     private long recStartNs;
     private long lastPalNs; // when the palette was last built; guarded by lock
@@ -228,10 +228,13 @@ public class MainActivity extends Activity implements CameraSource.Listener {
     /** Camera thread: a frame between two pictures. The filter keeps the last six and joins them into the next picture. */
     @Override public void extra(Image img, int rotation, boolean mirror, long timeNs, int[] faceRect) {
         if (player != null && !recording) return;
+        CameraSource cam = camera; boolean busy = cam != null && cam.pictureBusy();
+        PictureEncoder en = enc;
+        if (recording && en instanceof PuppetEncoder) {                        // the mouth between pictures (0.42); not under the lock, which the picture holds (0.48.2)
+            try { ((PuppetEncoder) en).mouthFrame(img, rotation, mirror, Math.max(0, (timeNs - recStartNs) / 1_000_000), busy); } catch (Exception ignored) {}
+        }
+        if (busy) return;                                                      // the filter is making a picture: this frame is not joined
         synchronized (lock) {
-            if (recording && enc instanceof PuppetEncoder) {                  // the mouth between pictures (0.42)
-                try { ((PuppetEncoder) enc).mouthFrame(img, rotation, mirror, Math.max(0, (timeNs - recStartNs) / 1_000_000)); } catch (Exception ignored) {}
-            }
             if (flat == 0 || !joinFrames) return;
             int[] s = SIZES[sizeIdx];
             if (!recording && (fw != (portrait ? s[1] : s[0]) || fh != (portrait ? s[0] : s[1]) || fk != colors)) return; // the filter is about to be rebuilt

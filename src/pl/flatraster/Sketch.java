@@ -310,17 +310,31 @@ final class Sketch {
             long px = Math.round((P[1] * Y + P[2]) * 65536), py = Math.round((P[4] * Y + P[5]) * 65536), pdx = Math.round(P[0] * 65536), pdy = Math.round(P[3] * 65536);
             for (int X = 0; X < W; X++, rx += rdx, ry += rdy, px += pdx, py += pdy) {
                 int c = bil(k.room, w, (int) Math.max(0, Math.min(lim, rx)), (int) Math.max(0, Math.min(limY, ry)));
-                if (k.person != null && px >= 0 && py >= 0 && px <= lim && py <= limY) {
-                    int ix = (int) px, iy = (int) py, a = bilB(k.alpha, w, ix, iy);
+                if (k.person != null) {
+                    // Past the key picture's edge the person goes on as at the edge (0.48.2): a body cut by the picture's border moved up or away
+                    // with the face showed the border as a straight cut across the torso. Only the wash goes on, not its lines.
+                    boolean in = px >= 0 && py >= 0 && px <= lim && py <= limY;
+                    int ix = (int) Math.max(0, Math.min(lim, px)), iy = (int) Math.max(0, Math.min(limY, py)), a = bilB(k.alpha, w, ix, iy);
                     if (a > 0) {
-                        c = mix2(c, bil(k.person, w, ix, iy), a);
-                        if (a < 255) { int l = bilB(k.line, w, ix, iy); if (l > 0) cov[Y * W + X] = (byte) l; }
-                        if (k.pink != null) { int l = bilB(k.pink, w, ix, iy) * a >> 8; if (l > (cov[Y * W + X] & 255)) cov[Y * W + X] = (byte) l; }
+                        c = mix2(c, in ? bil(k.person, w, ix, iy) : along(k.person, w, ix, iy, py < 0 || py > limY), a);
+                        if (in && a < 255) { int l = bilB(k.line, w, ix, iy); if (l > 0) cov[Y * W + X] = (byte) l; }
+                        if (in && k.pink != null) { int l = bilB(k.pink, w, ix, iy) * a >> 8; if (l > (cov[Y * W + X] & 255)) cov[Y * W + X] = (byte) l; }
                     }
                 }
                 o[Y * W + X] = c;
             }
         }
+    }
+
+    /** The person's wash past the key picture's edge: the mean of 9 samples 6 pixels apart along the edge (across: x), so the edge's details do
+     *  not run on as streaks. */
+    private static int along(int[] px, int w, int ix, int iy, boolean across) {
+        int r = 0, g = 0, b = 0, lim = across ? (w - 1) << 16 : (px.length / w - 1) << 16;
+        for (int t = -4; t <= 4; t++) {
+            int v = (across ? ix : iy) + t * (6 << 16); v = Math.max(0, Math.min(lim, v));
+            int c = across ? bil(px, w, v, iy) : bil(px, w, ix, v); r += c >> 16 & 255; g += c >> 8 & 255; b += c & 255;
+        }
+        return 0xff000000 | (r / 9) << 16 | (g / 9) << 8 | b / 9;
     }
 
     /** A picture-pixel map m composed with output pixel -> picture pixel ((X + 0.5) / S - 0.5). */

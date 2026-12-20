@@ -80,11 +80,16 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     private final java.util.concurrent.atomic.AtomicBoolean mouthBusy = new java.util.concurrent.atomic.AtomicBoolean();
     private Landmarks.Frame mouthBuf; private long mouthSkipped;
     private long mouthGiven, mouthFaces; private volatile boolean useShared;
-    void mouthFrame(Image img, int rotation, boolean mirror, long timeMs) {
+    /** pictureBusy: a picture is being made on the picture thread (0.48.2), so the pictures' face model is in use and the 0.42 way waits. */
+    void mouthFrame(Image img, int rotation, boolean mirror, long timeMs, boolean pictureBusy) {
+        synchronized (mouthGate) { if (!closing) mouthFrameIn(img, rotation, mirror, timeMs, pictureBusy); }
+    }
+    private final Object mouthGate = new Object(); private volatile boolean closing;
+    private void mouthFrameIn(Image img, int rotation, boolean mirror, long timeMs, boolean pictureBusy) {
         if (!mouthTrack || prevPicMs < 0 || timeMs <= prevPicMs || timeMs - lastMouthMs < 30) return;
         if (!useShared && (marks.mouthErr != null || (mouthGiven >= 20 && mouthFaces == 0 && last.face != null))) useShared = true;
         boolean shared = useShared;                                       // the mouth's own model failed or finds no face on this phone: the 0.42 way, at most every 100 ms
-        if (shared && timeMs - lastMouthMs < 100) return;
+        if (shared && (pictureBusy || timeMs - lastMouthMs < 100)) return;
         if (!mouthBusy.compareAndSet(false, true)) { mouthSkipped++; return; }
         lastMouthMs = timeMs;
         final Landmarks.Frame fr;
@@ -164,7 +169,10 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
             synchronized (mouthT) { mt = MouthTrack.encode(prevPicMs, prevPicR, timeMs, picR, mouthT, mouthR, mouthN); }
             if (mt != null) { sink.video(FrvWriter.MOUTH, timeMs, mt); mouthBytes += mt.length; mouthSent += mt.length / 2; }
         }
-        synchronized (mouthT) { prevPicMs = timeMs; prevPicR = picR; mouthN = 0; }
+        synchronized (mouthT) {                                               // samples taken after this picture (while it was made) wait for the next
+            int k = 0; for (int i = 0; i < mouthN; i++) if (mouthT[i] > timeMs) { mouthT[k] = mouthT[i]; mouthR[k++] = mouthR[i]; }
+            prevPicMs = timeMs; prevPicR = picR; mouthN = k;
+        }
         if (faceDue) {
             faceDue = false;
             byte[] f = sketch ? null : facePacket != null ? facePacket : fp != null ? FacePicture.make(last.rgba, last.ow, last.oh, fp, w, h) : null;
@@ -236,6 +244,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
      *  about every 5 s because of this: 4 of the 5 keys in the owner's recordings). */
     @Override public void requestKeyFrame() { }
     @Override public void close() {
+        synchronized (mouthGate) { closing = true; }                          // no mouth frame is being copied from here on
         mouthThread.shutdown();
         try { mouthThread.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
         marks.closeMouth(); marks.close(); points.close(); ex.close(); if (keyDec != null) keyDec.close();

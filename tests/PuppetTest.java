@@ -288,6 +288,21 @@ public class PuppetTest {
                         if (Math.abs(Math.hypot(fx - 220, fy - 110) - 14) < 4) atNew++;
                     }
                     check(onRamp == 0 && atNew > 20 && atOld == 0, "ink (0.48.1): soft shading on the person gives " + onRamp + " line pixels; the person moved: " + atNew + " at the new place, " + atOld + " left at the old");
+                    // 0.48.2: the room's texture (stripes 6 frame pixels wide: 4 drew nothing even before) gives few lines in Sketch, a large object's outline keeps its lines
+                    byte[] tex = scene[0].clone(); int texL = 0, boxL = 0;
+                    for (int yy = 0; yy < oh; yy++) for (int xx = 0; xx < ow; xx++) {
+                        int o = 4 * (yy * ow + xx); byte v = (byte) 170;
+                        if (yy >= 8 && yy < 64 && xx >= 8 && xx < 100) v = (byte) (((xx / 6) & 1) == 0 ? 110 : 170);
+                        if (yy >= 150 && yy < 210 && xx >= 20 && xx < 90) v = (byte) 70;
+                        tex[o] = tex[o + 1] = tex[o + 2] = v;
+                    }
+                    Ink te = new Ink(w, h); te.person = true; Ink.Reader tr = new Ink.Reader(w, h); tr.key(); byte[] tm = tr.decode(te.encode(tex, ow, oh, inkMask, null, 0)); tr.close();
+                    for (int q = 0; tm != null && q < tm.length; q++) if (tm[q] != 0 && inkMask[q] == 0) {
+                        double fx = (q % w + 0.5) * ow / w, fy = (q / w + 0.5) * oh / h;
+                        if (fy >= 12 && fy < 60 && fx >= 12 && fx < 96) texL++;
+                        if (fy >= 140 && fy < 220 && fx >= 10 && fx < 100) boxL++;
+                    }
+                    check(boxL > 40 && texL * 4 < boxL, "ink (0.48.2): room texture gives " + texL + " line pixels in Sketch, a large object's outline " + boxL);
                 }
                 Ink.Reader lost = new Ink.Reader(w, h); lost.key(); byte[] noInk = lost.decode(p2); lost.close();
                 check(noInk == null, "ink: a change without the key before it draws no lines (never lines from a wrong base)");
