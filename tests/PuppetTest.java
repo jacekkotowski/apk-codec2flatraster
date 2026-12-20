@@ -219,6 +219,16 @@ public class PuppetTest {
                         PuppetPlayback.sketch = true; got[v] = new PuppetPlayback(new FrvReader(eb2.toByteArray())).frameAt(0); PuppetPlayback.sketch = false;
                     }
                     int diff2 = 0; for (int q = 0; q < got[0].length; q++) if (got[0][q] != got[1][q]) diff2++;
+                    {   // 0.48.4: a Sketch picture with no person: KEY and INK (an all-room mask), no MASK; the player draws its lines
+                        Ink rIk = new Ink(w, h); rIk.person = true; byte[] ik3 = rIk.encode(rg, ow2, oh2, new byte[w * h], null, 0); int[][] g3 = new int[2][];
+                        for (int v = 0; v < 2; v++) {
+                            ByteArrayOutputStream b3 = new ByteArrayOutputStream(); FrvWriter w3 = new FrvWriter(b3, FrvWriter.PUPPET, w, h, FrvReader.BITSTREAM, 9);
+                            w3.write(FrvWriter.KEY, 0, kc.data, 0, kc.data.length); if (v == 1 && ik3 != null) w3.write(FrvWriter.INK, 0, ik3, 0, ik3.length); w3.close();
+                            PuppetPlayback.sketch = true; g3[v] = new PuppetPlayback(new FrvReader(b3.toByteArray())).frameAt(0); PuppetPlayback.sketch = false;
+                        }
+                        int d3 = 0; for (int q = 0; g3[0] != null && g3[1] != null && q < g3[0].length; q++) if (g3[0][q] != g3[1][q]) d3++;
+                        check(ik3 != null && d3 > 100, "ink (0.48.4): a Sketch picture with no person sends its room's lines (" + (ik3 == null ? -1 : ik3.length) + " B) and the player draws them (" + d3 + " pixels)");
+                    }
                     check(ik2 != null && ep2 != null && diff2 > got[0].length / 20, "diffusion colours through a file (0.48): EDGE " + (ep2 == null ? -1 : ep2.length) + " B after INK changes " + (100 * diff2 / Math.max(1, got[0].length)) + "% of the Sketch frame");
                 }
                 PuppetDraw.lines = keepLines; mp.close();
@@ -288,21 +298,23 @@ public class PuppetTest {
                         if (Math.abs(Math.hypot(fx - 220, fy - 110) - 14) < 4) atNew++;
                     }
                     check(onRamp == 0 && atNew > 20 && atOld == 0, "ink (0.48.1): soft shading on the person gives " + onRamp + " line pixels; the person moved: " + atNew + " at the new place, " + atOld + " left at the old");
-                    // 0.48.2: the room's texture (stripes 6 frame pixels wide: 4 drew nothing even before) gives few lines in Sketch, a large object's outline keeps its lines
-                    byte[] tex = scene[0].clone(); int texL = 0, boxL = 0;
-                    for (int yy = 0; yy < oh; yy++) for (int xx = 0; xx < ow; xx++) {
-                        int o = 4 * (yy * ow + xx); byte v = (byte) 170;
-                        if (yy >= 8 && yy < 64 && xx >= 8 && xx < 100) v = (byte) (((xx / 6) & 1) == 0 ? 110 : 170);
-                        if (yy >= 150 && yy < 210 && xx >= 20 && xx < 90) v = (byte) 70;
-                        tex[o] = tex[o + 1] = tex[o + 2] = v;
+                    // 0.48.2/0.48.4: the room's texture (stripes 3 pixels wide) gives few lines in Sketch on a line map of 320 (blur radius 2), a large
+                    // object's outline keeps its lines; at the phone's 240-pixel map the radius is 1 (radius 2 lost the room's ink there)
+                    final int W2 = 320, H2 = 240; byte[] tex = new byte[W2 * H2 * 4], mk2 = new byte[W2 * H2]; int texL = 0, boxL = 0;
+                    for (int yy = 0; yy < H2; yy++) for (int xx = 0; xx < W2; xx++) {
+                        int o = 4 * (yy * W2 + xx); int v = 170;
+                        if (yy >= 8 && yy < 100 && xx >= 8 && xx < 140) v = ((xx / 3) & 1) == 0 ? 110 : 170;
+                        if (yy >= 150 && yy < 220 && xx >= 20 && xx < 120) v = 70;
+                        boolean pers = (xx - 250) * (xx - 250) + (yy - 120) * (yy - 120) < 50 * 50; if (pers) { v = 120; mk2[yy * W2 + xx] = 1; }
+                        tex[o] = tex[o + 1] = tex[o + 2] = (byte) v; tex[o + 3] = (byte) 255;
                     }
-                    Ink te = new Ink(w, h); te.person = true; Ink.Reader tr = new Ink.Reader(w, h); tr.key(); byte[] tm = tr.decode(te.encode(tex, ow, oh, inkMask, null, 0)); tr.close();
-                    for (int q = 0; tm != null && q < tm.length; q++) if (tm[q] != 0 && inkMask[q] == 0) {
-                        double fx = (q % w + 0.5) * ow / w, fy = (q / w + 0.5) * oh / h;
-                        if (fy >= 12 && fy < 60 && fx >= 12 && fx < 96) texL++;
-                        if (fy >= 140 && fy < 220 && fx >= 10 && fx < 100) boxL++;
+                    Ink te = new Ink(W2, H2); te.person = true; Ink.Reader tr = new Ink.Reader(W2, H2); tr.key(); byte[] tm = tr.decode(te.encode(tex, W2, H2, mk2, null, 0)); tr.close();
+                    for (int q = 0; tm != null && q < tm.length; q++) if (tm[q] != 0) {
+                        int fx = q % W2, fy = q / W2;
+                        if (fy >= 12 && fy < 96 && fx >= 12 && fx < 136) texL++;
+                        if (fy >= 140 && fy < 230 && fx >= 10 && fx < 130) boxL++;
                     }
-                    check(boxL > 40 && texL * 4 < boxL, "ink (0.48.2): room texture gives " + texL + " line pixels in Sketch, a large object's outline " + boxL);
+                    check(tm != null && boxL > 100 && texL * 4 < boxL, "ink (0.48.2): room texture gives " + texL + " line pixels in Sketch at a 320-pixel line map, a large object's outline " + boxL);
                 }
                 Ink.Reader lost = new Ink.Reader(w, h); lost.key(); byte[] noInk = lost.decode(p2); lost.close();
                 check(noInk == null, "ink: a change without the key before it draws no lines (never lines from a wrong base)");

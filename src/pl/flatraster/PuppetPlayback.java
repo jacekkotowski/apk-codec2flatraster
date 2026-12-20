@@ -39,8 +39,8 @@ final class PuppetPlayback implements java.io.Closeable {
                     if (m != null) { cur.mask = m; cur.room = PuppetDraw.fillBackground(cur.px, m, w, h, PuppetDraw.keyBlock(w)); }
                 } else if (p.type == FrvWriter.INK) {                              // the background's lines (0.43): decoded in order, drawn into the key and its room
                     byte[] m = ink.decode(p.data);
-                    if (m != null && cur != null && cur.t == p.timeMs && cur.mask != null && cur.pics.isEmpty()) {
-                        Ink.draw(cur.px, w, h, m, ink.mw, ink.s, cur.mask); Ink.draw(cur.room, w, h, m, ink.mw, ink.s, null);
+                    if (m != null && cur != null && cur.t == p.timeMs && cur.pics.isEmpty()) {     // no mask: a Sketch picture with no person (0.48.4)
+                        Ink.draw(cur.px, w, h, m, ink.mw, ink.s, cur.mask); if (cur.room != null) Ink.draw(cur.room, w, h, m, ink.mw, ink.s, null);
                         cur.ink = m.clone(); cur.inkMw = ink.mw; cur.inkS = ink.s;
                     }
                 } else if (p.type == FrvWriter.EDGE && cur != null && cur.t == p.timeMs && cur.ink != null && cur.pics.isEmpty()) {

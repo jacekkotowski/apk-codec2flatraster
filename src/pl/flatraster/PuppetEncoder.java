@@ -143,7 +143,8 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
             byte[] mk = pm != null ? PuppetDraw.encodeMask(pm, w, h) : null;          // the person mask, so the player moves the person and not the room (0.37)
             if (mk != null) { sink.video(FrvWriter.MASK, timeMs, mk); keyBytes += mk.length; } lastKeyMs = timeMs; forceKey = false; faceDue = true;
             ink.person = sketch;
-            byte[] ik = inkLines && mk != null ? ink.encode(last.rgba, last.ow, last.oh, pm, backgroundMove(), last.gw) : ink.encode(null, 0, 0, null, null, 0);
+            byte[] im = pm != null ? pm : sketch ? new byte[w * h] : null;     // Sketch with no person found: the room's lines alone (0.48.4: a room-only picture had none)
+            byte[] ik = inkLines && im != null ? ink.encode(last.rgba, last.ow, last.oh, im, backgroundMove(), last.gw) : ink.encode(null, 0, 0, null, null, 0);
             if (ik != null) { sink.video(FrvWriter.INK, timeMs, ik); inkBytes += ik.length; inkKeys++; if (ik[0] == 1) inkChanges++; }
             byte[] eb = sketch && ik != null ? edgePacket(c.data) : null;
             if (eb != null) { sink.video(FrvWriter.EDGE, timeMs, eb); edgeBytes += eb.length; }

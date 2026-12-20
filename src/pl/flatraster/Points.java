@@ -34,14 +34,15 @@ final class Points implements java.io.Closeable {
 
     Points(int[] sizes) { this(sizes, java.util.Arrays.equals(sizes, PuppetDraw.SIZES)); }
 
-    /** coarse (0.48.3, Puppet files of version 8): the face's points are coded in steps of 2 units (the mouth corners and inner lips, 12 to 15,
-     *  in single units) and the body's in steps of 4, so the detector's scatter costs fewer bits (on the owner's recordings 28% fewer bytes;
+    /** coarse (0.48.3, Puppet files of version 8): the face's points are coded in steps of 2 units (the eyelids 4 to 7, 0.48.4, and the mouth
+     *  corners and inner lips 12 to 15 in single units: the owner saw his open eyes drawn shut) and the body's in steps of 4, so the detector's
+     *  scatter costs fewer bits (on the owner's recordings 26% fewer bytes;
      *  each point within 1 unit of the detector's on the face, 2 on the body). */
     Points(int[] sizes, boolean coarse) {
         this.sizes = sizes.clone(); objects = sizes.length;
         step = new int[objects][];
         for (int o = 0; o < objects; o++) { step[o] = new int[sizes[o]]; java.util.Arrays.fill(step[o], 1); }
-        if (coarse) { for (int j = 0; j < sizes[0]; j++) step[0][j] = j >= 12 && j <= 15 ? 1 : 2; if (objects > 1) java.util.Arrays.fill(step[1], 4); }
+        if (coarse) { for (int j = 0; j < sizes[0]; j++) step[0][j] = (j >= 4 && j <= 7) || (j >= 12 && j <= 15) ? 1 : 2; if (objects > 1) java.util.Arrays.fill(step[1], 4); }
         int t = 0; for (int s : sizes) t += s; points = t;
         handle = create(sizes, 0);
         if (handle == 0) throw new IllegalStateException("could not make the point coder");

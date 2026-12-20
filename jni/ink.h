@@ -45,9 +45,10 @@
 #define INK_P_LEN 10      /* a fragment on the person shorter than this is dropped (hairs, freckles) */
 #endif
 #ifndef INK_R_BLUR
-#define INK_R_BLUR 2      /* Sketch (0.48.2): the room's grey blurred (box of this radius, twice) before its edges are found, so texture goes and */
-#endif                    /* outlines stay (the owner: "the background is messy", clothes on hangers drew as hatching; on the clips -61% room line */
-                          /* pixels, -47% first-key line bytes, person unchanged; a fragment length of 30 gave -18%, dropping crowded pixels broke outlines) */
+#define INK_R_BLUR 300    /* 0.48.2: the room's grey blurred (box, twice) before its edges are found, so texture goes and outlines stay (the owner: */
+#endif                    /* "the background is messy", clothes on hangers drew as hatching). Radius 2 on a line map whose long side is at least this, */
+                          /* else 1 (0.48.4: the owner's 360 x 480 gives a 240-pixel map, already coarser, and radius 2 lost the room's ink: "the */
+                          /* surrounding is missing the ink"; on the clips at that size radius 1 keeps window frames and ceilings, 2 lost them). 0: off */
 
 static const uint8_t INK_PAL[6] = {0, 0, 0, 255, 255, 255};
 
@@ -239,8 +240,8 @@ static inline void ink_edges(const uint8_t *grey, const uint8_t *mask, int w, in
         for (size_t i = 0; i < n; i++) in[i] = !mask[i];
         ink_dilate(mask, out, w, h); ink_dilate(in, pm, w, h);
         for (size_t i = 0; i < n; i++) pm[i] = out[i] && pm[i] ? 0 : mask[i] ? 2 : 1;
-        if (INK_R_BLUR > 0) ink_room_blur(sm, pm, w, h, INK_R_BLUR);
     } else if (mask) { ink_dilate(mask, pm, w, h); for (size_t i = 0; i < n; i++) pm[i] = !pm[i]; }      /* pm: the room */
+    if (mask && INK_R_BLUR > 0) ink_room_blur(sm, pm, w, h, (w > h ? w : h) >= INK_R_BLUR ? 2 : 1);
     ink_canny(sm, e, w, h, mask ? pm : NULL, cs);
     if (mask) for (size_t i = 0; i < n; i++) if (!pm[i]) e[i] = 0;
     if (whole) memcpy(cs, pm, n);                                     /* the regions, kept past the thinning (which uses pm) */
