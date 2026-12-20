@@ -216,6 +216,19 @@ const { chromium } = require('playwright');
     await p.screenshot({ path: process.argv[3] + '/ui_groups.png' });
     await p.close();
   }
+  // 0.48.7: the line under the clock says nothing of Hold face still or Faces in Puppet, where they do nothing (the owner read "no face" there)
+  {
+    const p = await b.newPage({ viewport: { width: 412, height: 470 } });
+    await p.goto('file://' + process.argv[2]); await p.waitForTimeout(500);
+    const said = [];
+    for (const c of ['6', '3']) {
+      await p.evaluate(c => { A.status = () => JSON.stringify({ camera: true, avail: '0,1', fhold: true, faceOk: false, holdSeen: false }); const e = document.getElementById('codec'); e.value = c; e.dispatchEvent(new Event('change')); }, c);
+      await p.waitForTimeout(1500); said.push(await p.textContent('#enc'));
+    }
+    console.log('faces line', JSON.stringify(said));
+    if (said[0] !== '' || !/face/.test(said[1])) errors.push('faces line: Puppet "' + said[0] + '", Exact "' + said[1] + '"');
+    await p.close();
+  }
   console.log('errors:', JSON.stringify(errors));
   await b.close();
   process.exitCode = errors.length ? 1 : 0;          // a broken page fails tests/run.sh

@@ -28,6 +28,13 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     private float[] lastMove;                                    // the background movement sent with the last picture
     private boolean panDue;
     private int panKeyCount;
+    /** 0.48.7: a key picture also when the key had no face and a face is seen again (at least FACE_GAP_MS after it): since 0.48.6 a key with
+     *  no face has no person, and nothing else asked for a new key before the key interval. A face seen within FACE_KEEP_MS still joins the
+     *  person mask in a frame where the face model missed it. */
+    static final long FACE_GAP_MS = 1000, FACE_KEEP_MS = 1500;
+    private boolean faceBack;
+    private int faceKeyCount;
+    private float[] recentFace; private long recentFaceMs = Long.MIN_VALUE / 2;
     private float[] keyFace;                                     // the face points (picture fractions) sent with the key picture
     private boolean turnDue;                                     // the last frame's face is stretched too far from the key's: the next picture is a key
     private int turnKeyCount;
@@ -50,7 +57,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     }
 
     @Override public int codec() { return FrvWriter.PUPPET; }
-    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + (inkKeys > 0 ? "lines with " + inkKeys + " keys (" + inkChanges + " as changes), " + inkBytes + " B, " : "") + (edgeBytes > 0 ? "colours beside the lines " + edgeBytes + " B, " : "") + faceNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, " + panKeyCount + " for a pan, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
+    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + (inkKeys > 0 ? "lines with " + inkKeys + " keys (" + inkChanges + " as changes), " + inkBytes + " B, " : "") + (edgeBytes > 0 ? "colours beside the lines " + edgeBytes + " B, " : "") + faceNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, " + panKeyCount + " for a pan, " + faceKeyCount + " for a face seen again, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
             + (detectN > 0 ? ", points take " + detectSum / detectN + " ms (longest " + detectMax + "), longest gap " + maxGapMs + " ms" : "")
             + (mouthTrack ? ", mouth: " + mouthGiven + " frames, " + mouthFaces + " with a face" + (mouthCount > 0 ? " (" + mouthSum / mouthCount + " ms each, " + mouthSkipped + " left out while busy)" : "") + ", " + mouthSent + " sent, " + mouthBytes + " B"
                + (useShared ? ", using the pictures' face model" + (marks.mouthErr != null ? " (its own failed: " + marks.mouthErr + ")" : " (its own found no face)") : "") + (mouthNote != null ? ", " + mouthNote : "") : "")
@@ -62,10 +69,12 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
                            : PuppetDraw.keyNeeded(inPixels(keyFace), inPixels(last.face)));
         panDue = lastKeyMs >= 0 && timeMs - lastKeyMs >= PAN_GAP_MS && lastMove != null
                 && (PuppetDraw.uncovered(lastMove, keyGw, keyGh) > PuppetDraw.PAN_SHARE || Math.max(Math.abs(lastMove[0]), Math.abs(lastMove[1])) >= SHIFT_RANGE - 1.5f);
-        boolean keyDue = forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue || panDue;      // the person mask is only needed for a key picture
+        faceBack = lastKeyMs >= 0 && keyFace == null && last.face != null && timeMs - lastKeyMs >= FACE_GAP_MS;   // last: the frame before this one
+        boolean keyDue = forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue || panDue || faceBack;      // the person mask is only needed for a key picture
         long d0 = System.nanoTime();
         try { last = marks.detect(img, rotation, mirror, timeMs, keyDue); pointsNote = "points ok"; }
         catch (Throwable e) { last = new Landmarks.Result(); pointsNote = "POINTS FAILED: " + e; }   // a frame the models fail on counts as "nobody found", and the status line says why
+        if (last.face != null) { recentFace = last.face; recentFaceMs = timeMs; }
         long ms = (System.nanoTime() - d0) / 1_000_000; detectSum += ms; detectN++; detectMax = Math.max(detectMax, ms);
         if (lastFrameMs >= 0 && timeMs - lastFrameMs > maxGapMs) maxGapMs = timeMs - lastFrameMs;
         lastFrameMs = timeMs;
@@ -122,13 +131,13 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     private volatile String mouthNote;
 
     @Override public void encode(byte[] i420, long timeMs) throws java.io.IOException {
-        if (forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue || panDue) {
-            if (!forceKey && lastKeyMs >= 0 && timeMs - lastKeyMs < keyMs) { if (turnDue) turnKeyCount++; else if (panDue) panKeyCount++; }
-            turnDue = false; panDue = false; lastMove = null;
+        if (forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue || panDue || faceBack) {
+            if (!forceKey && lastKeyMs >= 0 && timeMs - lastKeyMs < keyMs) { if (turnDue) turnKeyCount++; else if (panDue) panKeyCount++; else if (faceBack) faceKeyCount++; }
+            turnDue = false; panDue = false; faceBack = false; lastMove = null;
             Exact.Coded c = null; byte[] pm = null;
             facePacket = null; coarseHead = 0;
             if (last.mask != null) {                                       // 0.48.5: only the part of the mask joined to the face is the person
-                byte[] kept = PuppetDraw.personOnly(last.mask, last.mw, last.mh, last.face);
+                byte[] kept = PuppetDraw.personOnly(last.mask, last.mw, last.mh, last.face != null ? last.face : timeMs - recentFaceMs <= FACE_KEEP_MS ? recentFace : null);
                 int was = 0, now = 0; for (int i = 0; i < last.mask.length; i++) { was += last.mask[i]; if (kept != null) now += kept[i]; }
                 if (kept == null) last.maskNote += was > 0 ? ", no face: no person" : "";
                 else if (now < was) last.maskNote += ", kept the part with the face (" + 100 * now / was + "%)";

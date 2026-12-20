@@ -284,8 +284,9 @@ function tick(){
     $('rate').textContent = s.exporting ? 'Saving MP4...' : s.play ? 'Playing ' + s.play : s.camera ? 'Ready, ' + s.w + ' x ' + s.h + joined(s) : 'Waiting for the camera';
     $('lvl').style.width = '0';
   }
-  if (s.fhold && s.camera) $('enc').textContent = (rec && s.encoder ? s.encoder + '. ' : '') + (!s.faceOk ? 'This camera does not report faces: there is no face to hold' : s.holdSeen ? (s.faces ? 'Holding the face still' : 'No face seen: holding the last place') : 'Waiting for a face');
-  else if (s.focus && s.camera) $('enc').textContent = (rec && s.encoder ? s.encoder + '. ' : '') + (!s.faceOk ? 'This camera does not report faces: the whole picture gets fewer colours' : s.faces ? s.faces + (s.faces > 1 ? ' faces' : ' face') + ' in full colours' : 'No face seen: the whole picture gets fewer colours');
+  var facesApply = $('codec').value !== '6';   // 0.48.7: Hold face still and Faces do nothing in Puppet (MainActivity.holdOn, focus 0): say nothing of them there
+  if (s.fhold && s.camera && facesApply) $('enc').textContent = (rec && s.encoder ? s.encoder + '. ' : '') + (!s.faceOk ? 'This camera does not report faces: there is no face to hold' : s.holdSeen ? (s.faces ? 'Holding the face still' : 'No face seen: holding the last place') : 'Waiting for a face');
+  else if (s.focus && s.camera && facesApply) $('enc').textContent = (rec && s.encoder ? s.encoder + '. ' : '') + (!s.faceOk ? 'This camera does not report faces: the whole picture gets fewer colours' : s.faces ? s.faces + (s.faces > 1 ? ' faces' : ' face') + ' in full colours' : 'No face seen: the whole picture gets fewer colours');
   else if (!rec) $('enc').textContent = '';
   draw(s);
 }
