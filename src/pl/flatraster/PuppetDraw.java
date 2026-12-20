@@ -385,6 +385,27 @@ final class PuppetDraw {
         return o;
     }
 
+    /** 0.48.5: the person mask (mw x mh, 1 = person) cut to the parts joined to the face (points in picture fractions): mask pixels inside the
+     *  face points' box and all mask pixels joined to them (4 neighbours). Null without a face or with no mask pixel in its box. The pose model
+     *  alone took a heap of clothes for a person while the camera panned over the room (the owner's m1): a grey person band through the room. */
+    static byte[] personOnly(byte[] m, int mw, int mh, float[] face) {
+        if (m == null || face == null || mw < 1 || mh < 1) return null;
+        float x0 = 1, y0 = 1, x1 = 0, y1 = 0;
+        for (int i = 0; i + 1 < face.length; i += 2) { x0 = Math.min(x0, face[i]); x1 = Math.max(x1, face[i]); y0 = Math.min(y0, face[i + 1]); y1 = Math.max(y1, face[i + 1]); }
+        int ax = Math.max(0, (int) (x0 * mw)), bx = Math.min(mw - 1, (int) (x1 * mw)), ay = Math.max(0, (int) (y0 * mh)), by = Math.min(mh - 1, (int) (y1 * mh));
+        byte[] o = new byte[mw * mh]; int[] st = new int[mw * mh]; int n = 0;
+        for (int y = ay; y <= by; y++) for (int x = ax; x <= bx; x++) { int i = y * mw + x; if (m[i] != 0) { o[i] = 1; st[n++] = i; } }
+        if (n == 0) return null;
+        while (n > 0) {
+            int i = st[--n], x = i % mw;
+            if (x > 0 && m[i - 1] != 0 && o[i - 1] == 0) { o[i - 1] = 1; st[n++] = i - 1; }
+            if (x < mw - 1 && m[i + 1] != 0 && o[i + 1] == 0) { o[i + 1] = 1; st[n++] = i + 1; }
+            if (i >= mw && m[i - mw] != 0 && o[i - mw] == 0) { o[i - mw] = 1; st[n++] = i - mw; }
+            if (i + mw < o.length && m[i + mw] != 0 && o[i + mw] == 0) { o[i + mw] = 1; st[n++] = i + mw; }
+        }
+        return o;
+    }
+
     /** The share of the present picture (w x h) the key picture does not cover, for the background movement m since the key (the same map the
      *  player uses: present pixel -> key pixel). 16 x 16 samples. 0.48.5: a pan of the camera asks for a key above PAN_SHARE, early enough
      *  that the movement is still inside what the encoder's shift search reaches (10 of 80 grey pixels each way). */

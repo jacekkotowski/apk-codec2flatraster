@@ -127,6 +127,13 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
             turnDue = false; panDue = false; lastMove = null;
             Exact.Coded c = null; byte[] pm = null;
             facePacket = null; coarseHead = 0;
+            if (last.mask != null) {                                       // 0.48.5: only the part of the mask joined to the face is the person
+                byte[] kept = PuppetDraw.personOnly(last.mask, last.mw, last.mh, last.face);
+                int was = 0, now = 0; for (int i = 0; i < last.mask.length; i++) { was += last.mask[i]; if (kept != null) now += kept[i]; }
+                if (kept == null) last.maskNote += was > 0 ? ", no face: no person" : "";
+                else if (now < was) last.maskNote += ", kept the part with the face (" + 100 * now / was + "%)";
+                last.mask = kept;
+            }
             if (sketch) {                                                  // Sketch (0.46): the player paints washes from coarse squares; nothing finer is sent
                 if (last.mask != null) pm = pictureMask(last);
                 byte[] lev = new byte[w * h]; if (pm != null) for (int i = 0; i < lev.length; i++) lev[i] = (byte) (pm[i] != 0 ? 2 : 0);   // the person's squares apart from the room's

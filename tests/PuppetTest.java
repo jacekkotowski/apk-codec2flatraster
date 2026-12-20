@@ -515,6 +515,17 @@ public class PuppetTest {
                     for (int yy = 20; yy < 100; yy++) rEdge += Math.abs((kr.room[yy * w + w - 1] >> 16 & 255) - ((kr.room[(yy - 2) * w + w - 1] >> 16 & 255) + (kr.room[(yy + 2) * w + w - 1] >> 16 & 255)) / 2.0);
                     rOut /= nR; rEdge /= 80;
                     check(rOut < rEdge / 3, String.format(java.util.Locale.ROOT, "sketch (0.48.5): past the key's edge after a pan the room ripples %.2f from row to row; the edge it came from %.2f (streaks)", rOut, rEdge));
+                    {   // 0.48.5: the person is only the part of the mask joined to the face; a second blob (clothes on a chair) is room
+                        int mw = 40, mh = 30; byte[] two = new byte[mw * mh];
+                        for (int yy = 5; yy < 30; yy++) for (int xx = 5; xx < 15; xx++) two[yy * mw + xx] = 1;      // the person
+                        for (int yy = 10; yy < 25; yy++) for (int xx = 25; xx < 35; xx++) two[yy * mw + xx] = 1;    // the clothes
+                        float[] onP = new float[60]; for (int q = 0; q < 30; q++) { onP[2 * q] = (8 + q % 4) / 40f; onP[2 * q + 1] = (8 + q % 5) / 30f; }
+                        float[] offAll = new float[60]; for (int q = 0; q < 30; q++) { offAll[2 * q] = (18 + q % 3) / 40f; offAll[2 * q + 1] = (2 + q % 2) / 30f; }
+                        byte[] kept = PuppetDraw.personOnly(two, mw, mh, onP); int kp1 = 0, kp2 = 0;
+                        for (int yy = 0; yy < mh; yy++) for (int xx = 0; xx < mw; xx++) if (kept != null && kept[yy * mw + xx] != 0) { if (xx < 20) kp1++; else kp2++; }
+                        check(kept != null && kp1 == 250 && kp2 == 0 && PuppetDraw.personOnly(two, mw, mh, null) == null && PuppetDraw.personOnly(two, mw, mh, offAll) == null,
+                              "person mask (0.48.5): the part with the face kept (" + kp1 + " of 250 px), the clothes dropped (" + kp2 + " left); no face or a face off the mask: no person");
+                    }
                     check(PuppetDraw.uncovered(new float[]{0, 0, 0, 1}, 80, 107) == 0 && Math.abs(PuppetDraw.uncovered(new float[]{-8, 0, 0, 1}, 80, 107) - 0.1f) < 0.04f
                           && PuppetDraw.uncovered(new float[]{-4, 0, 0, 1}, 80, 107) < PuppetDraw.PAN_SHARE && PuppetDraw.uncovered(new float[]{-9, 0, 0, 1}, 80, 107) > PuppetDraw.PAN_SHARE,
                           "pan keys (0.48.5): a shift of 8 of 80 grey pixels leaves " + PuppetDraw.uncovered(new float[]{-8, 0, 0, 1}, 80, 107) + " of the view outside the key; a key above " + PuppetDraw.PAN_SHARE);
