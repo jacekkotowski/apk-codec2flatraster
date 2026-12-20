@@ -20,15 +20,18 @@ final class Sketch {
 
     /** Washes from a key picture px (argb, w x h) and its person mask (may be null); ink: the room's line map (may be null). The person's
      *  weight (alpha, 0 to 255, softened over about w/120) and outline (line: ink where the weight crosses one half) are made here once. */
-    static Key key(int[] px, byte[] mask, int w, int h, float[] ref, byte[] ink, int inkMw, int inkS) {
+    static Key key(int[] px, byte[] mask, int w, int h, float[] ref, byte[] ink, int inkMw, int inkS) { return key(px, mask, w, h, ref, ink, inkMw, inkS, null, null); }
+
+    /** As key, with diffusion colours (0.48): sites from EdgeColours.sites (picture pixels), sc their colours (EdgeColours.decode), or nulls. */
+    static Key key(int[] px, byte[] mask, int w, int h, float[] ref, byte[] ink, int inkMw, int inkS, int[] sites, int[] sc) {
         Key k = new Key(); k.ref = ref;
         float[] lw = ink != null ? lineWeight(ink, inkMw, inkS, w, h) : null;     // the room's object edges: the colour stops there
-        k.room = wash(px, mask, false, w, h, lw);
+        k.room = wash(px, mask, false, w, h, lw, sites, sc);
         if (lw != null) inkLines(k.room, w, h, lw, mask);
         if (mask != null) {
             if (lw != null) k.pink = personInk(lw, mask, ref, w, h);
             float[] pb = null; if (k.pink != null) { pb = new float[w * h]; for (int i = 0; i < pb.length; i++) pb[i] = (k.pink[i] & 255) / 255f; }
-            k.person = wash(px, mask, true, w, h, pb);                          // the person's colour stops at its own lines too
+            k.person = wash(px, mask, true, w, h, pb, sites, sc);                          // the person's colour stops at its own lines too
             float[] f = new float[w * h]; for (int i = 0; i < f.length; i++) f[i] = mask[i] != 0 ? 1 : 0;
             box(f, w, h, 1, Math.max(1, w / 120));
             k.alpha = new byte[w * h]; k.line = new byte[w * h];
@@ -94,12 +97,9 @@ final class Sketch {
 
     // ---- washes ---------------------------------------------------------------------------------------------------------------------------
 
-    /** Watercolour (0.46.2, the owner: "you detect edges of objects, not between colour gradients; you blur within"): the mean colour of
-     *  cells about w/CELLS wide over the person's pixels (or the room's), enlarged smoothly, a little more colourful, then blurred widely but
-     *  stopped at the objects' edges (edge: 0 to 1, may be null), so each object keeps its own colour and the edges stay sharp; the pigment
-     *  pools a little along the edges, blooms unevenly and takes light from the paper. */
-    static volatile int plain;   // tools only (tools/sketch PLAIN=1 or 2), for comparison: 1 blurred colour; 2 the owner's layer recipe (blurred colour, tones to 5 levels, multiplied over paper at 55%)
-    static int[] wash(int[] px, byte[] mask, boolean personSide, int w, int h, float[] edge) {
+    /** The colour under the paint (r, g, b per pixel, a little more colourful than seen), or null when this side has no pixels: with diffusion
+     *  colours (sites, sc: 0.48) smooth colour solved from them, walls at the lines; without them the cells' colour blurred within the lines. */
+    static float[] colour(int[] px, byte[] mask, boolean personSide, int w, int h, float[] edge, int[] sites, int[] sc) {
         int c = Math.max(4, w / CELLS), gw = (w + c - 1) / c, gh = (h + c - 1) / c, n = gw * gh;
         float[] g = new float[n * 3]; int[] cnt = new int[n];
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
@@ -109,7 +109,7 @@ final class Sketch {
         }
         boolean any = false;
         for (int j = 0; j < n; j++) if (cnt[j] > 0) { any = true; for (int k = 0; k < 3; k++) g[3 * j + k] /= cnt[j]; }
-        if (!any) { int[] o = new int[w * h]; java.util.Arrays.fill(o, PAPER); return o; }
+        if (!any) return null;
         for (boolean grew = true; grew; ) {                                       // empty cells take their neighbours' colour
             grew = false; int[] nc = cnt.clone();
             for (int j = 0; j < n; j++) if (cnt[j] == 0) {
@@ -123,34 +123,15 @@ final class Sketch {
             }
             cnt = nc;
         }
-        if (plain != 0) {                                                              // the plain look: the cell colours, blurred (bilinear between cell centres)
-            int[] o = new int[w * h];
-            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
-                float fx = Math.max(0, Math.min(gw - 1, (x + 0.5f) / c - 0.5f)), fy = Math.max(0, Math.min(gh - 1, (y + 0.5f) / c - 0.5f));
-                int x0 = (int) fx, y0 = (int) fy, x1 = Math.min(gw - 1, x0 + 1), y1 = Math.min(gh - 1, y0 + 1); float ax = fx - x0, ay = fy - y0; int v = 0;
-                for (int k = 0; k < 3; k++) {
-                    float t = (g[3 * (y0 * gw + x0) + k] * (1 - ax) + g[3 * (y0 * gw + x1) + k] * ax) * (1 - ay) + (g[3 * (y1 * gw + x0) + k] * (1 - ax) + g[3 * (y1 * gw + x1) + k] * ax) * ay;
-                    v = v << 8 | Math.max(0, Math.min(255, Math.round(t)));
-                }
-                if (plain == 2) {                                                  // Levels: brightness to 5 steps, hue kept; then Multiply at 55% over the paper
-                    int r = v >> 16 & 255, gg = v >> 8 & 255, b = v & 255; float L = Math.max(1, (r * 3 + gg * 6 + b) / 10f), Lq = Math.min(255, Math.round(L / 51f + 0.5f) * 51f), f = Lq / L, a = 0.55f;
-                    int pr = PAPER >> 16 & 255, pg = PAPER >> 8 & 255, pb = PAPER & 255;
-                    r = Math.round(pr * (1 - a + a * Math.min(255, r * f) / 255)); gg = Math.round(pg * (1 - a + a * Math.min(255, gg * f) / 255)); b = Math.round(pb * (1 - a + a * Math.min(255, b * f) / 255));
-                    v = r << 16 | gg << 8 | b;
-                }
-                o[y * w + x] = v;
-            }
-            return o;
-        }
         float[] col = new float[w * h * 3];
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
             float fx = Math.max(0, Math.min(gw - 1.001f, (x + 0.5f) / c - 0.5f)), fy = Math.max(0, Math.min(gh - 1.001f, (y + 0.5f) / c - 0.5f));
             int x0 = (int) fx, y0 = (int) fy, x1 = Math.min(gw - 1, x0 + 1), y1 = Math.min(gh - 1, y0 + 1); float ax = fx - x0, ay = fy - y0;
             float[] v = new float[3];
             for (int k = 0; k < 3; k++) v[k] = (1 - ay) * ((1 - ax) * g[3 * (y0 * gw + x0) + k] + ax * g[3 * (y0 * gw + x1) + k]) + ay * ((1 - ax) * g[3 * (y1 * gw + x0) + k] + ax * g[3 * (y1 * gw + x1) + k]);
-            float grey = (v[0] + v[1] + v[2]) / 3; int i = 3 * (y * w + x);
-            for (int k = 0; k < 3; k++) col[i + k] = Math.max(0, Math.min(255, grey + 1.25f * (v[k] - grey)));
+            int i = 3 * (y * w + x); for (int k = 0; k < 3; k++) col[i + k] = v[k];
         }
+        if (sites != null && diffuse(col, px, mask, personSide, w, h, edge, sites, sc)) return sat(col);
         for (int it = 0; it < 3; it++) {                                           // edge-stopped blur (recursive, rows then columns, both ways), wide to narrow
             float a = (float) Math.exp(-Math.sqrt(2) / (2f * c / (1 << it)));
             for (int pass = 0; pass < 2; pass++) {
@@ -163,6 +144,83 @@ final class Sketch {
                     }
             }
         }
+        return sat(col);
+    }
+
+    private static float[] sat(float[] col) {
+        for (int i = 0; i < col.length; i += 3) { float grey = (col[i] + col[i + 1] + col[i + 2]) / 3; for (int k = 0; k < 3; k++) col[i + k] = Math.max(0, Math.min(255, grey + 1.25f * (col[i + k] - grey))); }
+        return col;
+    }
+
+    /** Diffusion colours (0.48): known colours at the sites on this side (sc, from the EDGE packet) and at the coarse key's square centres away
+     *  from lines and sites; every other pixel the mean of its free neighbours (walls: the lines; for the person, outside it too), solved
+     *  coarse to fine. False when this side has no site. */
+    static boolean diffuse(float[] col, int[] px, byte[] mask, boolean personSide, int w, int h, float[] edge, int[] sites, int[] sc) {
+        int n = w * h; boolean[] known = new boolean[n], free = new boolean[n], near = new boolean[n]; int got = 0;
+        for (int i = 0; i < n; i++) free[i] = (edge == null || edge[i] < 0.3f) && (!personSide || mask[i] != 0);
+        int B = PuppetDraw.keyBlock(w), r = B / 2;
+        java.util.function.IntConsumer mark = i -> { int x = i % w, y = i / w; for (int yy = Math.max(0, y - r); yy <= Math.min(h - 1, y + r); yy++) for (int xx = Math.max(0, x - r); xx <= Math.min(w - 1, x + r); xx++) near[yy * w + xx] = true; };
+        for (int j = 0; j < sc.length; j++) {
+            int x = sites[2 * j], y = sites[2 * j + 1]; if (x < 0 || sc[j] == 0 || x >= w || y >= h) continue;
+            int i = y * w + x; if ((mask != null && (mask[i] != 0) != personSide) || !free[i]) continue;
+            known[i] = true; got++; col[3 * i] = sc[j] >> 16 & 255; col[3 * i + 1] = sc[j] >> 8 & 255; col[3 * i + 2] = sc[j] & 255; mark.accept(i);
+        }
+        if (got == 0) return false;
+        if (edge != null) for (int i = 0; i < n; i++) if (edge[i] >= 0.3f) mark.accept(i);
+        for (int y = B / 2; y < h; y += B) for (int x = B / 2; x < w; x += B) {
+            int i = y * w + x; if (near[i] || !free[i] || known[i]) continue;
+            known[i] = true; col[3 * i] = px[i] >> 16 & 255; col[3 * i + 1] = px[i] >> 8 & 255; col[3 * i + 2] = px[i] & 255;
+        }
+        solve(col, known, free, w, h);
+        for (int pass = 0; pass < 2; pass++) for (int i = 0; i < n; i++) if (!free[i]) {     // under the lines (and outside the person): the neighbours' colour
+            int x = i % w, y = i / w, m = 0; float s0 = 0, s1 = 0, s2 = 0;
+            for (int d = 0; d < 4; d++) {
+                int xx = x + (d == 0 ? 1 : d == 1 ? -1 : 0), yy = y + (d == 2 ? 1 : d == 3 ? -1 : 0); if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+                int j = yy * w + xx; if (pass == 0 && !free[j]) continue; s0 += col[3 * j]; s1 += col[3 * j + 1]; s2 += col[3 * j + 2]; m++;
+            }
+            if (m > 0) { col[3 * i] = s0 / m; col[3 * i + 1] = s1 / m; col[3 * i + 2] = s2 / m; }
+        }
+        return true;
+    }
+
+    /** Free unknown pixels become the mean of their free neighbours; a half-size problem first gives the start (a coarse cell is free when at
+     *  least 3 of its 4 pixels are, so thin walls stay walls). */
+    private static void solve(float[] col, boolean[] known, boolean[] free, int w, int h) {
+        int n = w * h;
+        if (w > 24 && h > 24) {
+            int w2 = (w + 1) / 2, h2 = (h + 1) / 2; float[] c2 = new float[w2 * h2 * 3]; boolean[] k2 = new boolean[w2 * h2], f2 = new boolean[w2 * h2]; int[] kc = new int[w2 * h2], fc = new int[w2 * h2];
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                int i = y * w + x, j = (y / 2) * w2 + x / 2;
+                if (free[i]) fc[j]++;
+                if (known[i]) { kc[j]++; for (int k = 0; k < 3; k++) c2[3 * j + k] += col[3 * i + k]; }
+            }
+            for (int j = 0; j < k2.length; j++) { f2[j] = fc[j] >= 3; if (kc[j] > 0) { k2[j] = true; f2[j] = true; for (int k = 0; k < 3; k++) c2[3 * j + k] /= kc[j]; } }
+            solve(c2, k2, f2, w2, h2);
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { int i = y * w + x, j = (y / 2) * w2 + x / 2; if (!known[i]) for (int k = 0; k < 3; k++) col[3 * i + k] = c2[3 * j + k]; }
+        } else {
+            float[] m = new float[3]; int c = 0;
+            for (int i = 0; i < n; i++) if (known[i]) { for (int k = 0; k < 3; k++) m[k] += col[3 * i + k]; c++; }
+            for (int i = 0; i < n; i++) if (!known[i]) for (int k = 0; k < 3; k++) col[3 * i + k] = c > 0 ? m[k] / c : 200;
+        }
+        for (int it = 0; it < 30; it++) for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            int i = y * w + x; if (known[i] || !free[i]) continue;
+            float r = 0, g = 0, b = 0; int m = 0;
+            if (x > 0 && free[i - 1]) { r += col[3 * i - 3]; g += col[3 * i - 2]; b += col[3 * i - 1]; m++; }
+            if (x < w - 1 && free[i + 1]) { r += col[3 * i + 3]; g += col[3 * i + 4]; b += col[3 * i + 5]; m++; }
+            if (y > 0 && free[i - w]) { int j = 3 * (i - w); r += col[j]; g += col[j + 1]; b += col[j + 2]; m++; }
+            if (y < h - 1 && free[i + w]) { int j = 3 * (i + w); r += col[j]; g += col[j + 1]; b += col[j + 2]; m++; }
+            if (m > 0) { col[3 * i] = r / m; col[3 * i + 1] = g / m; col[3 * i + 2] = b / m; }
+        }
+    }
+
+    /** Watercolour (0.46.2, the owner: "you detect edges of objects, not between colour gradients; you blur within"): the mean colour of
+     *  cells about w/CELLS wide over the person's pixels (or the room's), enlarged smoothly, a little more colourful, then blurred widely but
+     *  stopped at the objects' edges (edge: 0 to 1, may be null), so each object keeps its own colour and the edges stay sharp; the pigment
+     *  pools a little along the edges, blooms unevenly and takes light from the paper. */
+    static int[] wash(int[] px, byte[] mask, boolean personSide, int w, int h, float[] edge, int[] sites, int[] sc) {
+        float[] col = colour(px, mask, personSide, w, h, edge, sites, sc);
+        if (col == null) { int[] o = new int[w * h]; java.util.Arrays.fill(o, PAPER); return o; }
+        int c = Math.max(4, w / CELLS);
         float[] pool = null;
         if (edge != null) { pool = edge.clone(); box(pool, w, h, 1, Math.max(1, c / 6)); }
         int bloom = Math.max(4, w / 6);                                            // uneven pigment: soft blooms about w/6 across

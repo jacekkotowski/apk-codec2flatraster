@@ -201,6 +201,25 @@ public class PuppetTest {
                 int skD = 0; for (int i = 0; i < skA.length; i++) if (skA[i] != skB[i]) skD++;
                 check(skA.length == skW * skH && skW == Sketch.outW(w, h) && skH == Sketch.outH(w, h) && skD > 10, "sketch through a file: the player draws " + skW + " x " + skH + " and says so; the lips follow the MOUTH packet (" + skD + " pixels)");
                 check(moved > 10 && java.util.Arrays.equals(noM, atStart), "mouth: the player shuts the lips between the pictures from the MOUTH packet (" + moved + " pixels differ; without it the picture stays as at the first picture)");
+                {   // 0.48 through a file: KEY, MASK, INK, EDGE, POINTS; the same file without EDGE draws other colours, and only in Sketch
+                    int ow2 = 320, oh2 = 240; byte[] rg = new byte[ow2 * oh2 * 4];
+                    for (int yy = 0; yy < oh2; yy++) for (int xx = 0; xx < ow2; xx++) { int o = 4 * (yy * ow2 + xx); boolean lf = xx < 140; rg[o] = (byte) (lf ? 200 : 30); rg[o + 1] = (byte) 40; rg[o + 2] = (byte) (lf ? 30 : 200); rg[o + 3] = (byte) 255; }
+                    byte[] pm2 = new byte[w * h]; for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) pm2[yy * w + xx] = (byte) ((xx - 120) * (xx - 120) + (yy - 60) * (yy - 60) < 300 ? 1 : 0);
+                    Exact kx = new Exact(w, h); Exact.Coded kc = kx.encode(flat, true); int[] kp2 = new int[w * h]; Exact kd = new Exact(w, h); kd.decode(FrvWriter.KEY, kc.data, kp2); kd.close(); kx.close();
+                    Ink ie = new Ink(w, h); ie.person = true; byte[] ik2 = ie.encode(rg, ow2, oh2, pm2, null, 0);
+                    byte[] ep2 = EdgeColours.encode(EdgeColours.sites(ie.map(), ie.mw, ie.mh, ie.s), (qx, qy) -> { int o = 4 * ((qy * oh2 / h) * ow2 + qx * ow2 / w); return 0xff000000 | (rg[o] & 255) << 16 | (rg[o + 1] & 255) << 8 | (rg[o + 2] & 255); }, kp2, w);
+                    byte[] mk2 = PuppetDraw.encodeMask(pm2, w, h); int[][] got = new int[2][];
+                    for (int v = 0; v < 2; v++) {
+                        ByteArrayOutputStream eb2 = new ByteArrayOutputStream(); FrvWriter ew = new FrvWriter(eb2, FrvWriter.PUPPET, w, h, FrvReader.BITSTREAM, 9);
+                        ew.write(FrvWriter.KEY, 0, kc.data, 0, kc.data.length); ew.write(FrvWriter.MASK, 0, mk2, 0, mk2.length); ew.write(FrvWriter.INK, 0, ik2, 0, ik2.length);
+                        if (v == 1) ew.write(FrvWriter.EDGE, 0, ep2, 0, ep2.length);
+                        Points ep3 = new Points(PuppetDraw.SIZES); int[] un = new int[64]; for (int q = 0; q < 60; q++) un[q] = (int) Math.rint(mo[q] * PuppetDraw.UNITS / w); un[60] = un[61] = un[62] = un[63] = PuppetDraw.CAM_ZERO;
+                        byte[] pq = ep3.encode(new int[]{1, 0, 1}, un); ew.write(FrvWriter.POINTS, 0, pq, 0, pq.length); ep3.close(); ew.close();
+                        PuppetPlayback.sketch = true; got[v] = new PuppetPlayback(new FrvReader(eb2.toByteArray())).frameAt(0); PuppetPlayback.sketch = false;
+                    }
+                    int diff2 = 0; for (int q = 0; q < got[0].length; q++) if (got[0][q] != got[1][q]) diff2++;
+                    check(ik2 != null && ep2 != null && diff2 > got[0].length / 20, "diffusion colours through a file (0.48): EDGE " + (ep2 == null ? -1 : ep2.length) + " B after INK changes " + (100 * diff2 / Math.max(1, got[0].length)) + "% of the Sketch frame");
+                }
                 PuppetDraw.lines = keepLines; mp.close();
             }
             // 0.43: ink lines on the background (Ink, jni/ink.h)
@@ -398,6 +417,19 @@ public class PuppetTest {
                 byte[] pk = Sketch.personInk(lwp, pm, sf0, w, h); int eyeX = (int) Math.round((sf0[0] + sf0[2]) / 2);
                 check(pk != null && pk[(int) Math.round(sf0[1]) * w + eyeX] == 0 && (pk[100 * w + 80] & 255) > 150 && pk[100 * w + 45] == 0,
                       "sketch (0.47): the person's own lines leave the eyes to the points (" + (pk == null ? -1 : pk[(int) Math.round(sf0[1]) * w + eyeX] & 255) + ") and keep the face's other lines (" + (pk == null ? -1 : pk[100 * w + 80] & 255) + "), only on the person");
+                {   // 0.48: diffusion colours: a line at x 80, red to its left and blue to its right; the coarse key only knows grey
+                    byte[] lm = new byte[w * h]; for (int yy = 0; yy < h; yy++) lm[yy * w + 80] = 1;
+                    int[] grey = new int[w * h]; java.util.Arrays.fill(grey, 0xff808080);
+                    int[] st = EdgeColours.sites(lm, w, h, 1);
+                    byte[] ep = EdgeColours.encode(st, (qx, qy) -> qx < 80 ? 0xffc03020 : 0xff2040c0, grey, w); int[] sc = EdgeColours.decode(ep, st, grey, w);
+                    int worst = 0, nS = 0;
+                    for (int j2 = 0; sc != null && j2 < sc.length; j2++) if (st[2 * j2] >= 0) { nS++; int want = st[2 * j2] < 80 ? 0xffc03020 : 0xff2040c0; for (int q = 0; q < 24; q += 8) worst = Math.max(worst, Math.abs((sc[j2] >> q & 255) - (want >> q & 255))); }
+                    check(sc != null && nS >= 2 * (h / EdgeColours.step) && worst <= 16 && ep.length < nS, "diffusion colours (0.48): " + nS + " sites beside a line in " + (ep == null ? -1 : ep.length) + " B, each colour within " + worst + " of the camera's");
+                    float[] lw2 = Sketch.lineWeight(lm, w, 1, w, h), dc = Sketch.colour(grey, null, false, w, h, lw2, st, sc), oc = Sketch.colour(grey, null, false, w, h, lw2, null, null);
+                    int L = (h / 2) * w + 77, Rr = (h / 2) * w + 83;   // beside the line; further away the coarse key rules
+                    check(dc[3 * L] > dc[3 * L + 2] + 80 && dc[3 * Rr + 2] > dc[3 * Rr] + 80 && Math.abs(oc[3 * L] - oc[3 * L + 2]) < 5,
+                          String.format(java.util.Locale.ROOT, "diffusion colours (0.48): red stays left of the line (%.0f against blue %.0f), blue right (%.0f against red %.0f); the key alone gives grey", dc[3 * L], dc[3 * L + 2], dc[3 * Rr + 2], dc[3 * Rr]));
+                }
                 int edge = 255; for (double xx = 44; xx <= 56; xx += 0.25) edge = Math.min(edge, luma(at.apply(xx, 75.0)));
                 int room = at.apply(5.0, 5.0);
                 check(edge < 120 && (room & 255) > (room >> 16 & 255), "sketch: the outline is inked (" + edge + ") and the room keeps its own colour (blue " + (room & 255) + " over red " + (room >> 16 & 255) + ")");

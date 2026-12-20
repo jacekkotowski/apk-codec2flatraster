@@ -10,7 +10,7 @@ cd "$(dirname "$0")"; R=$(cd ../.. && pwd); O=out; mkdir -p $O/models $O/cls
 cp ../mesh/out/frames.npy ../mesh/out/pts.npy $O/
 JH=$(dirname $(dirname $(readlink -f $(which javac))))
 gcc -O2 -fPIC -shared -I$JH/include -I$JH/include/linux -o $O/cls/libflat.so $R/jni/{flatjni,exactjni,pointsjni,flat,flatcode,motion,smooth}.c -lm
-javac -nowarn -d $O/cls $R/src/pl/flatraster/{PuppetDraw,PuppetPlayback,Sketch,MouthTrack,Ink,FacePicture,Points,Exact,Flat,FrvWriter,FrvReader,PictureEncoder,ExactEncoder}.java LayerCmp.java 2>&1 | grep -v "^Picked up" || true
+javac -nowarn -d $O/cls $R/src/pl/flatraster/{PuppetDraw,PuppetPlayback,Sketch,EdgeColours,EdgeColours,MouthTrack,Ink,FacePicture,Points,Exact,Flat,FrvWriter,FrvReader,PictureEncoder,ExactEncoder}.java LayerCmp.java 2>&1 | grep -v "^Picked up" || true
 cd $O && python3 -I -c "
 import numpy as np
 F = np.load('frames.npy'); P = np.load('pts.npy'); B = np.load('body.npy'); M = np.load('masks.npy')

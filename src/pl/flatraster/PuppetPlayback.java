@@ -19,7 +19,7 @@ final class PuppetPlayback implements java.io.Closeable {
     /** One recorded picture of a segment (the pictures after one key picture): time, face (30 points) and body (8), in picture pixels, or null; cam: the background's movement {dx, dy, turn, zoom}, the shift in pixels. */
     private static final class Pic { long t; float[] face, body; float[] cam = {0, 0, 0, 1}; MouthTrack.Samples mouth; /* the mouth between the picture before and this one (0.42) */ }
     /** A key picture and the pictures that follow it. ref*: the first face and body points after the key (what the key picture shows). */
-    private static final class Seg { long t; int[] px, room; byte[] mask; final List<Pic> pics = new ArrayList<>(); float[] refFace, refBody; int idx; byte[] faceData; byte[] ink; int inkMw, inkS; Sketch.Key sketch; }
+    private static final class Seg { long t; int[] px, room; byte[] mask; final List<Pic> pics = new ArrayList<>(); float[] refFace, refBody; int idx; byte[] faceData; byte[] ink; int inkMw, inkS; Sketch.Key sketch; int[] keyPx; byte[] edge; }   // keyPx: the key as decoded (before lines are drawn in); edge: its EDGE packet (0.48)
     final int w, h;
     private final List<Seg> segs = new ArrayList<>();
 
@@ -33,7 +33,7 @@ final class PuppetPlayback implements java.io.Closeable {
             for (FrvReader.Packet p : list) {
                 if (p.type == FrvWriter.KEY) {
                     if (!ex.decode(FrvWriter.KEY, p.data, px)) continue;
-                    cur = new Seg(); cur.t = p.timeMs; cur.px = px.clone(); cur.idx = segs.size(); segs.add(cur); pd.reset(); ink.key();
+                    cur = new Seg(); cur.t = p.timeMs; cur.px = px.clone(); cur.keyPx = px.clone(); cur.idx = segs.size(); segs.add(cur); pd.reset(); ink.key();
                 } else if (p.type == FrvWriter.MASK && cur != null && cur.mask == null && cur.pics.isEmpty()) {   // the key's person mask: two layers (0.37)
                     byte[] m = PuppetDraw.decodeMask(p.data, w, h);
                     if (m != null) { cur.mask = m; cur.room = PuppetDraw.fillBackground(cur.px, m, w, h, PuppetDraw.keyBlock(w)); }
@@ -43,6 +43,8 @@ final class PuppetPlayback implements java.io.Closeable {
                         Ink.draw(cur.px, w, h, m, ink.mw, ink.s, cur.mask); Ink.draw(cur.room, w, h, m, ink.mw, ink.s, null);
                         cur.ink = m.clone(); cur.inkMw = ink.mw; cur.inkS = ink.s;
                     }
+                } else if (p.type == FrvWriter.EDGE && cur != null && cur.t == p.timeMs && cur.ink != null && cur.pics.isEmpty()) {
+                    cur.edge = p.data;                                               // the colours beside the key's lines (0.48), decoded with the Sketch key
                 } else if (p.type == FrvWriter.FACE && cur != null && cur.refFace != null && cur.faceData == null && p.data.length > 1 && (p.data[0] & 128) == 0) {
                     int ed = p.data[0] & 127; int[] can = FacePicture.decode(p.data);     // the key's face picture: into the key picture once; the warp, camera movement and cross-fade carry it
                     double[] m = can == null ? null : FacePicture.toCanvas(cur.refFace, ed);
@@ -108,7 +110,11 @@ final class PuppetPlayback implements java.io.Closeable {
     }
 
     private Sketch.Key sketchKey(Seg s) {                                      // once per key, when first shown
-        if (s.sketch == null) s.sketch = Sketch.key(s.px, s.mask, w, h, s.refFace, s.ink, s.inkMw, s.inkS);
+        if (s.sketch == null) {
+            int[] sites = null, sc = null;
+            if (s.edge != null) { sites = EdgeColours.sites(s.ink, s.inkMw, s.ink.length / s.inkMw, s.inkS); sc = EdgeColours.decode(s.edge, sites, s.keyPx, w); if (sc == null) sites = null; }
+            s.sketch = Sketch.key(s.keyPx, s.mask, w, h, s.refFace, s.ink, s.inkMw, s.inkS, sites, sc);
+        }
         return s.sketch;
     }
 

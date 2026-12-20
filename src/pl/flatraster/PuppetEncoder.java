@@ -43,7 +43,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     }
 
     @Override public int codec() { return FrvWriter.PUPPET; }
-    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + (inkKeys > 0 ? "lines with " + inkKeys + " keys (" + inkChanges + " as changes), " + inkBytes + " B, " : "") + faceNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
+    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + (inkKeys > 0 ? "lines with " + inkKeys + " keys (" + inkChanges + " as changes), " + inkBytes + " B, " : "") + (edgeBytes > 0 ? "colours beside the lines " + edgeBytes + " B, " : "") + faceNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
             + (detectN > 0 ? ", points take " + detectSum / detectN + " ms (longest " + detectMax + "), longest gap " + maxGapMs + " ms" : "")
             + (mouthTrack ? ", mouth: " + mouthGiven + " frames, " + mouthFaces + " with a face" + (mouthCount > 0 ? " (" + mouthSum / mouthCount + " ms each, " + mouthSkipped + " left out while busy)" : "") + ", " + mouthSent + " sent, " + mouthBytes + " B"
                + (useShared ? ", using the pictures' face model" + (marks.mouthErr != null ? " (its own failed: " + marks.mouthErr + ")" : " (its own found no face)") : "") + (mouthNote != null ? ", " + mouthNote : "") : "")
@@ -70,7 +70,8 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     /** The Background lines setting (0.43, on by default): ink lines for the room's shapes with each key picture (Ink). */
     static volatile boolean inkLines = true;
     private Ink ink;
-    private int inkBytes, inkKeys, inkChanges;
+    private int inkBytes, inkKeys, inkChanges, edgeBytes;
+    private Exact keyDec;                                         // the key as the player decodes it: the colours beside the lines are sent against it (0.48)
     private final long[] mouthT = new long[64]; private final float[] mouthR = new float[64];
     private int mouthN; private volatile long prevPicMs = -1; private long lastMouthMs = -1, mouthSum, mouthCount, mouthBytes, mouthSent; private float prevPicR = Float.NaN;
     /** A camera frame between two pictures: the mouth opening from the face model alone, on the mouth's own thread (0.42.1). The camera thread
@@ -139,7 +140,10 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
             ink.person = sketch;
             byte[] ik = inkLines && mk != null ? ink.encode(last.rgba, last.ow, last.oh, pm, backgroundMove(), last.gw) : ink.encode(null, 0, 0, null, null, 0);
             if (ik != null) { sink.video(FrvWriter.INK, timeMs, ik); inkBytes += ik.length; inkKeys++; if (ik[0] == 1) inkChanges++; }
+            byte[] eb = sketch && ik != null ? edgePacket(c.data) : null;
+            if (eb != null) { sink.video(FrvWriter.EDGE, timeMs, eb); edgeBytes += eb.length; }
             keyNote += inkLines ? (ik != null ? ", lines " + ik.length + " B (" + (ik[0] == 1 ? "change" : "fresh") + ")" : ", no lines") : "";
+            if (eb != null) keyNote += ", colours " + eb.length + " B";
             points.reset();
             keyGrey = last.grey; keyGw = last.gw; keyGh = last.gh; keyBox = personBox(last, last.gw, last.gh); keyFace = last.face;
         }
@@ -168,6 +172,19 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
             if (f != null) { sink.video(FrvWriter.FACE, timeMs, f); faceBytes += f.length; faceNote = "face picture " + f.length + " B"; }
             else faceNote = sketch ? "no face picture (sketch)" : fp == null ? "no face picture (no face)" : "no face picture";
         }
+    }
+
+    /** The EDGE packet (0.48): the camera's colours beside the lines both sides now hold, against the key as the player decodes it. */
+    private byte[] edgePacket(byte[] keyData) {
+        byte[] map = ink.map(); if (map == null || last.rgba == null) return null;
+        if (keyDec == null) keyDec = new Exact(w, h);
+        int[] kp = new int[w * h]; if (!keyDec.decode(FrvWriter.KEY, keyData, kp)) return null;
+        final byte[] rgba = last.rgba; final int ow = last.ow, oh = last.oh, r = Math.max(1, ow / w);
+        return EdgeColours.encode(EdgeColours.sites(map, ink.mw, ink.mh, ink.s), (x, y) -> {
+            int cx = (int) ((x + 0.5) * ow / w), cy = (int) ((y + 0.5) * oh / h); long sr = 0, sg = 0, sb = 0; int n = 0;
+            for (int yy = Math.max(0, cy - r); yy <= Math.min(oh - 1, cy + r); yy++) for (int xx = Math.max(0, cx - r); xx <= Math.min(ow - 1, cx + r); xx++) { int o = 4 * (yy * ow + xx); sr += rgba[o] & 255; sg += rgba[o + 1] & 255; sb += rgba[o + 2] & 255; n++; }
+            return 0xff000000 | (int) (sr / n) << 16 | (int) (sg / n) << 8 | (int) (sb / n);
+        }, kp, w);
     }
 
     /** The person's box (grey pixels, widened by 20%) from the face and body points, or null if there are none. */
@@ -218,6 +235,6 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     @Override public void close() {
         mouthThread.shutdown();
         try { mouthThread.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
-        marks.closeMouth(); marks.close(); points.close(); ex.close();
+        marks.closeMouth(); marks.close(); points.close(); ex.close(); if (keyDec != null) keyDec.close();
     }
 }

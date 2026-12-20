@@ -51,6 +51,9 @@ final class Ink {
         return g;
     }
 
+    /** The line map both sides hold after the last packet (mw x mh, 1 = line), or null. */
+    byte[] map() { return have ? prev.clone() : null; }
+
     /** The player's side: decodes the INK packets of a file in order. A change needs the line map of the key before; a key whose INK packet is
      *  missing or damaged breaks the chain until the next fresh map, so lines are never drawn from a wrong base. */
     static final class Reader implements java.io.Closeable {
