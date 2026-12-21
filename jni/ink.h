@@ -265,7 +265,11 @@ static inline int ink_encode(const uint8_t *grey, const uint8_t *mask, int w, in
     size_t n = (size_t)w * h; int r = -1;
     uint8_t *mem = (uint8_t *)malloc(14 * n + 2 * (size_t)cap); if (!mem) return -1;
     uint8_t *thin = mem, *fresh = mem + n, *moved = mem + 2 * n, *kept = mem + 3 * n, *scratch = mem + 4 * n, *a = mem + 14 * n, *b = a + cap;
-    ink_edges(grey, mask, w, h, thin, scratch);
+    uint8_t *em = NULL; int strip = 0;                                  /* 0.49: mask 3, what the key before already shows (a strip key): lines found */
+    if (mask) for (size_t i = 0; i < n && !strip; i++) strip = mask[i] == 3;   /* there as in the room (they place the movement), kept as moved */
+    if (strip) { em = (uint8_t *)malloc(n); if (!em) { free(mem); return -1; } for (size_t i = 0; i < n; i++) em[i] = mask[i] == 3 ? 0 : mask[i]; }
+    ink_edges(grey, strip ? em : mask, w, h, thin, scratch);
+    free(em);
     int len = INK_LEN, na = -1;
     for (int tries = 0; tries < 5; tries++, len *= 2) {                 /* the length rule; a busy room drops its shorter fragments to fit */
         memcpy(fresh, thin, n); ink_drop_short(fresh, w, h, len);
@@ -278,13 +282,13 @@ static inline int ink_encode(const uint8_t *grey, const uint8_t *mask, int w, in
         int8_t p[4]; flatmove_best(prev, fresh, w, h, guess, p, scratch);
         flatmove_apply(prev, moved, w, h, p);
         ink_keep(moved, fresh, w, h, len, kept, scratch);
-        if (mask) for (size_t i = 0; i < n; i++) if (mask[i] == 2) kept[i] = fresh[i];   /* the person moves on its own: its lines always as seen now
+        if (mask) for (size_t i = 0; i < n; i++) if (mask[i] == 2) kept[i] = fresh[i]; else if (mask[i] == 3) kept[i] = moved[i];   /* the person moves on its own: its lines always as seen now
                                                                       (0.48.1: kept lines broke up the glasses after the first key) */
         b[0] = 1; int head = flatmove_put(p, b + 1);
         int m = flatcode_encode_delta(moved, kept, w, h, 2, NULL, b + 1 + head, cap - 1 - head);
         if (m >= 0) nb = 1 + head + m;
     }
-    if (nb >= 0 && (na < 0 || nb <= na)) { memcpy(out, b, (size_t)nb); memcpy(prev, kept, n); r = nb; }
+    if (nb >= 0 && (na < 0 || nb <= na || strip)) {                     /* a strip key always as a change: a fresh map would drop the kept lines */ memcpy(out, b, (size_t)nb); memcpy(prev, kept, n); r = nb; }
     else if (na >= 0) { memcpy(out, a, (size_t)na); memcpy(prev, fresh, n); r = na; }
     free(mem);
     return r;

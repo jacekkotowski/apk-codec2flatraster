@@ -57,7 +57,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     }
 
     @Override public int codec() { return FrvWriter.PUPPET; }
-    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + (inkKeys > 0 ? "lines with " + inkKeys + " keys (" + inkChanges + " as changes), " + inkBytes + " B, " : "") + (edgeBytes > 0 ? "colours beside the lines " + edgeBytes + " B, " : "") + faceNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, " + panKeyCount + " for a pan, " + faceKeyCount + " for a face seen again, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
+    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + (inkKeys > 0 ? "lines with " + inkKeys + " keys (" + inkChanges + " as changes), " + inkBytes + " B, " : "") + (edgeBytes > 0 ? "colours beside the lines " + edgeBytes + " B, " : "") + faceNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, " + panKeyCount + " for a pan (" + stripKeyCount + " as strips), " + faceKeyCount + " for a face seen again, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
             + (detectN > 0 ? ", points take " + detectSum / detectN + " ms (longest " + detectMax + "), longest gap " + maxGapMs + " ms" : "")
             + (mouthTrack ? ", mouth: " + mouthGiven + " frames, " + mouthFaces + " with a face" + (mouthCount > 0 ? " (" + mouthSum / mouthCount + " ms each, " + mouthSkipped + " left out while busy)" : "") + ", " + mouthSent + " sent, " + mouthBytes + " B"
                + (useShared ? ", using the pictures' face model" + (marks.mouthErr != null ? " (its own failed: " + marks.mouthErr + ")" : " (its own found no face)") : "") + (mouthNote != null ? ", " + mouthNote : "") : "")
@@ -131,9 +131,11 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     private volatile String mouthNote;
 
     @Override public void encode(byte[] i420, long timeMs) throws java.io.IOException {
-        if (forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue || panDue || faceBack) {
+        boolean stripDue = sketch && panDue && !turnDue && !faceBack && !forceKey && lastKeyMs >= 0 && timeMs - lastKeyMs < keyMs && stripRun < PuppetDraw.STRIP_MAX && inkLines;
+        if (stripDue && stripKey(timeMs)) { panKeyCount++; stripKeyCount++; panDue = false; lastMove = null; }
+        else if (forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue || panDue || faceBack) {
             if (!forceKey && lastKeyMs >= 0 && timeMs - lastKeyMs < keyMs) { if (turnDue) turnKeyCount++; else if (panDue) panKeyCount++; else if (faceBack) faceKeyCount++; }
-            turnDue = false; panDue = false; faceBack = false; lastMove = null;
+            turnDue = false; panDue = false; faceBack = false; lastMove = null; stripRun = 0;
             Exact.Coded c = null; byte[] pm = null;
             facePacket = null; coarseHead = 0;
             if (last.mask != null) {                                       // 0.48.5: only the part of the mask joined to the face is the person
@@ -176,7 +178,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
             byte[] im = pm != null ? pm : sketch ? new byte[w * h] : null;     // Sketch with no person found: the room's lines alone (0.48.4: a room-only picture had none)
             byte[] ik = inkLines && im != null ? ink.encode(last.rgba, last.ow, last.oh, im, backgroundMove(), last.gw) : ink.encode(null, 0, 0, null, null, 0);
             if (ik != null) { sink.video(FrvWriter.INK, timeMs, ik); inkBytes += ik.length; inkKeys++; if (ik[0] == 1) inkChanges++; }
-            byte[] eb = sketch && ik != null ? edgePacket(c.data) : null;
+            byte[] eb = sketch && ik != null ? edgePacket(c.data, null) : null;
             if (eb != null) { sink.video(FrvWriter.EDGE, timeMs, eb); edgeBytes += eb.length; }
             keyNote += inkLines ? (ik != null ? ", lines " + ik.length + " B (" + (ik[0] == 1 ? "change" : "fresh") + ")" : ", no lines") : "";
             if (eb != null) keyNote += ", colours " + eb.length + " B";
@@ -217,20 +219,43 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     }
 
     /** The EDGE packet (0.48): the camera's colours beside the lines both sides now hold, against the key as the player decodes it. */
-    private byte[] edgePacket(byte[] keyData) {
+    private byte[] edgePacket(byte[] keyData, boolean[] keep) {           // keep: a strip key's covered pixels (0.49), no sites there, no face sites
         byte[] map = ink.map(); if (map == null || last.rgba == null) return null;
         if (keyDec == null) keyDec = new Exact(w, h);
         int[] kp = new int[w * h]; if (!keyDec.decode(FrvWriter.KEY, keyData, kp)) return null;
         final byte[] rgba = last.rgba; final int ow = last.ow, oh = last.oh, r = Math.max(1, ow / w);
         float[] face = null;                                                  // the key's face points as the player will decode them
         if (last.face != null) { int[] fu = new int[PuppetDraw.SIZES[0] * 2]; put(fu, 0, last.face); points.round(new int[]{1, 0, 0}, fu); face = PuppetDraw.unitsToPixels(fu, 0, PuppetDraw.FACE, true, w); }
-        int[] fs = EdgeColours.faceSites(face, w, h);
-        return EdgeColours.encode(EdgeColours.join(EdgeColours.sites(map, ink.mw, ink.mh, ink.s), fs), fs.length / 2, (x, y) -> {
+        int[] fs = keep != null ? new int[0] : EdgeColours.faceSites(face, w, h);
+        int[] st = EdgeColours.sites(map, ink.mw, ink.mh, ink.s); if (keep != null) st = EdgeColours.only(st, keep, w);
+        return EdgeColours.encode(EdgeColours.join(st, fs), fs.length / 2, (x, y) -> {
             int cx = (int) ((x + 0.5) * ow / w), cy = (int) ((y + 0.5) * oh / h); long sr = 0, sg = 0, sb = 0; int n = 0;
             for (int yy = Math.max(0, cy - r); yy <= Math.min(oh - 1, cy + r); yy++) for (int xx = Math.max(0, cx - r); xx <= Math.min(ow - 1, cx + r); xx++) { int o = 4 * (yy * ow + xx); sr += rgba[o] & 255; sg += rgba[o + 1] & 255; sb += rgba[o + 2] & 255; n++; }
             return 0xff000000 | (int) (sr / n) << 16 | (int) (sg / n) << 8 | (int) (sb / n);
         }, kp, w);
     }
+
+    /** A strip key (0.49, Sketch, PuppetDraw "strip keys"): only what the key before does not show. The person stays the key before's (keyFace
+     *  too). Returns false, sending nothing, if the key could not be coded (a whole key follows). */
+    private boolean stripKey(long timeMs) throws java.io.IOException {
+        if (ink.map() == null || keyGrey == null) return false;
+        float[] mv = backgroundMove(); byte[] sp = PuppetDraw.stripPacket(mv, last.gw);
+        boolean[] cov = PuppetDraw.covered(PuppetDraw.stripMove(sp, w), w, h);
+        byte[] lev = new byte[w * h]; int nc = 0; for (int i = 0; i < lev.length; i++) if (cov[i]) { lev[i] = 3; nc++; }
+        Exact.Coded c = ex.encodeMasked(flat, lev, PuppetDraw.keyBlock(w));
+        if (c == null) return false;
+        sink.video(FrvWriter.STRIP, timeMs, sp); sink.video(FrvWriter.KEY, timeMs, c.data); keyBytes += c.data.length + sp.length;
+        ink.person = true;
+        byte[] ik = ink.encode(last.rgba, last.ow, last.oh, new byte[w * h], mv, last.gw, cov);
+        if (ik != null) { sink.video(FrvWriter.INK, timeMs, ik); inkBytes += ik.length; inkKeys++; if (ik[0] == 1) inkChanges++; }
+        byte[] eb = ik != null ? edgePacket(c.data, cov) : null;
+        if (eb != null) { sink.video(FrvWriter.EDGE, timeMs, eb); edgeBytes += eb.length; }
+        keyNote = "strip key " + c.data.length + " B (" + 100 * (lev.length - nc) / lev.length + "% new)" + (ik != null ? ", lines " + ik.length + " B" : ", no lines") + (eb != null ? ", colours " + eb.length + " B" : "");
+        lastKeyMs = timeMs; stripRun++; points.reset();
+        keyGrey = last.grey; keyGw = last.gw; keyGh = last.gh; keyBox = personBox(last, last.gw, last.gh);
+        return true;
+    }
+    private int stripRun, stripKeyCount;
 
     /** The person's box (grey pixels, widened by 20%) from the face and body points, or null if there are none. */
     private static int[] personBox(Landmarks.Result r, int gw, int gh) {

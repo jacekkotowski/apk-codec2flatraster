@@ -42,6 +42,12 @@ final class EdgeColours {
 
     /** The number of face sites the sender appended (the packet's first byte): the player uses its own face sites only if it has as many, else
      *  the line sites alone (the face sites come last, so their colours are simply not read). */
+    /** The sites outside keep (w x h) only (a strip key, 0.49): the others become -1, -1, as both sides do. */
+    static int[] only(int[] sites, boolean[] keep, int w) {
+        int[] o = sites.clone();
+        for (int i = 0; i + 1 < o.length; i += 2) if (o[i] >= 0 && keep[o[i + 1] * w + o[i]]) { o[i] = -1; o[i + 1] = -1; }
+        return o;
+    }
     static int faces(byte[] d) { int v = d == null || d.length == 0 ? -1 : d[0] & 255; return v == 0 || v == FACE_SITES ? v : -1; }
     /** faceSites' count. A first byte other than 0 or this: a packet made by 0.48, without the byte (read as such, without face sites). */
     static final int FACE_SITES = 12;

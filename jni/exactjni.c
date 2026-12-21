@@ -55,7 +55,8 @@ JNIEXPORT jint JNICALL X(encode)(JNIEnv *e, jclass c, jlong h, jlong flat, jbool
 /* Like encode, always a key picture, but the background (mask 0) is replaced by a coarse colour map: every block x block square of the picture is given
    the most common colour of its background pixels, so the background costs next to nothing and still says what kind of place it is. Person pixels
    (mask 1) keep the filter's colours. Pixels the face picture will cover completely (mask 2, since 0.45) get a coarse map of their own: the
-   face picture replaces them, so detail there would be sent twice. mask: w*h bytes. Returns the length | 1 << 30, or -1. */
+   face picture replaces them, so detail there would be sent twice. Pixels the key before already shows (mask 3, a strip key, 0.49) are one colour.
+   mask: w*h bytes. Returns the length | 1 << 30, or -1. */
 JNIEXPORT jint JNICALL X(encodeMasked)(JNIEnv *e, jclass c, jlong h, jlong flat, jbyteArray mask, jint block, jbyteArray out) {
     (void)c;
     Ex *x = (Ex *)(intptr_t)h; Flat *f = (Flat *)(intptr_t)flat;
@@ -80,6 +81,11 @@ JNIEXPORT jint JNICALL X(encodeMasked)(JNIEnv *e, jclass c, jlong h, jlong flat,
             int best = 0; for (int i = 1; i < k; i++) if (cnt[i] > cnt[best]) best = i;
             for (int y = by; y < by + block && y < x->h; y++) for (int xx = bx; xx < bx + block && xx < x->w; xx++)
                 if (m[y * x->w + xx] == v) lab[y * x->w + xx] = (uint8_t)best;
+        }
+        {                                                                     /* 0.49: what the key before already shows (3, a strip key): one colour, */
+            int cnt[FLATCODE_MAX_COLORS] = {0}, any = 0;                        /* next to nothing to send; the player takes the key before there */
+            for (size_t i = 0; i < n; i++) if (m[i] == 3) { int l = lab[i]; if (l < k) { cnt[l]++; any = 1; } }
+            if (any) { int best = 0; for (int i = 1; i < k; i++) if (cnt[i] > cnt[best]) best = i; for (size_t i = 0; i < n; i++) if (m[i] == 3) lab[i] = (uint8_t)best; }
         }
         r = flatcode_encode_key(lab, x->w, x->h, pal, k, buf, cap);
         if (r >= 0) {

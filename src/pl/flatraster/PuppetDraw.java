@@ -385,6 +385,37 @@ final class PuppetDraw {
         return o;
     }
 
+    // ---- strip keys (0.49) --------------------------------------------------------------------------------------------------------------
+    // A pan used to send a whole key about every second. A strip key sends only what the key before does not show: the STRIP packet (before its
+    // KEY) gives the camera movement since the key before, the KEY codes what the key before shows as one colour (mask 3), the INK keeps the lines
+    // there as they were (moved), the EDGE has colours only in the strip; the player takes the room of the key before, moved, and paints the
+    // strip, and keeps the person of the key before. Sketch only.
+    static final int STRIP_MAX = 5;                                    // strip keys in a row before a whole key (each moved copy blurs a little)
+
+    /** The STRIP packet: the movement (ShiftEstimator, grey pixels at gw) in the points' camera units, 4 x 2 bytes. */
+    static byte[] stripPacket(float[] move, int gw) {
+        int[] u = new int[4]; camToUnits(move, gw, u, 0); byte[] d = new byte[8];
+        for (int i = 0; i < 4; i++) { d[2 * i] = (byte) (u[i] >> 8); d[2 * i + 1] = (byte) u[i]; }
+        return d;
+    }
+    /** The movement a STRIP packet gives, in picture pixels of a picture w wide (as the player reads the points' camera), or null. */
+    static float[] stripMove(byte[] d, int w) {
+        if (d == null || d.length < 8) return null;
+        int[] u = new int[4]; for (int i = 0; i < 4; i++) u[i] = (short) ((d[2 * i] & 255) << 8 | (d[2 * i + 1] & 255));
+        return camFromUnits(u, 0, w);
+    }
+    /** Present picture pixel -> pixel of the key picture, for the movement m (picture pixels): {a, b, c, d, e, f}, x' = a x + b y + c. */
+    static double[] roomMap(float[] m, int w, int h) {
+        double cx = (w - 1) / 2.0, cy = (h - 1) / 2.0, co = Math.cos(m[2]) / m[3], si = Math.sin(m[2]) / m[3];
+        return new double[]{co, si, cx - co * (cx + m[0]) - si * (cy + m[1]), -si, co, cy + si * (cx + m[0]) - co * (cy + m[1])};
+    }
+    /** What the key before shows (w x h): pixels the movement m (picture pixels) maps at least a pixel inside it. */
+    static boolean[] covered(float[] m, int w, int h) {
+        boolean[] c = new boolean[w * h]; double[] r = roomMap(m, w, h);
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { double kx = r[0] * x + r[1] * y + r[2], ky = r[3] * x + r[4] * y + r[5]; c[y * w + x] = kx >= 1 && ky >= 1 && kx <= w - 2 && ky <= h - 2; }
+        return c;
+    }
+
     /** 0.48.8: the person mask's edge set by colour. The pose model's mask is coarse at its edge and often takes a strip of the room round the
      *  head (the owner: "the head is orange, the background usually blue or green"). Pixels within r of the edge (a window of side 2r + 1
      *  holds both) go to the side whose mean colour nearby (window of side 4r + 1, sure pixels only, outside the band) is nearer, in YCbCr with
@@ -462,8 +493,7 @@ final class PuppetDraw {
     static final float PAN_SHARE = 0.1f;
     static float uncovered(float[] m, int w, int h) {
         if (isStill(m) || w < 2 || h < 2) return 0;
-        double cx = (w - 1) / 2.0, cy = (h - 1) / 2.0, co = Math.cos(m[2]) / m[3], si = Math.sin(m[2]) / m[3];
-        double a = co, b = si, c = cx - co * (cx + m[0]) - si * (cy + m[1]), d = -si, e = co, f = cy + si * (cx + m[0]) - co * (cy + m[1]);
+        double[] r = roomMap(m, w, h); double a = r[0], b = r[1], c = r[2], d = r[3], e = r[4], f = r[5];
         int out = 0;
         for (int j = 0; j < 16; j++) for (int i = 0; i < 16; i++) {
             double x = (i + 0.5) * w / 16, y = (j + 0.5) * h / 16, kx = a * x + b * y + c, ky = d * x + e * y + f;

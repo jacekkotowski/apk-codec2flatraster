@@ -45,8 +45,65 @@ final class Sketch {
         return k;
     }
 
-    /** The line map read in between its cells (smooth, not in blocks): 0 to 1, 1 where it is surely a line. */
+    /** A strip key (0.49, PuppetDraw "strip keys"): the room of the key before (prev), moved by map (present pixel -> pixel of the key before),
+     *  where it is shown (cov), and the strip's own room (fresh) elsewhere, joined over a few pixels; the person, its outline and lines are the
+     *  key before's, as the face moves them. */
+    static Key strip(Key prev, Key fresh, double[] map, boolean[] cov, int w, int h) {
+        Key k = new Key(); k.person = prev.person; k.alpha = prev.alpha; k.line = prev.line; k.pink = prev.pink; k.ref = prev.ref; k.eyeRef = prev.eyeRef;
+        float[] wt = new float[w * h]; for (int i = 0; i < wt.length; i++) wt[i] = cov[i] ? 1 : 0;
+        box(wt, w, h, 1, 3);                                                  // inside what is shown, a seam of about 4 pixels towards the strip
+        int lim = (w - 1) << 16, limY = (h - 1) << 16; k.room = new int[w * h];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            int i = y * w + x; float a = cov[i] ? Math.max(0, Math.min(1, 2 * wt[i] - 1)) : 0;
+            if (a <= 0) { k.room[i] = fresh.room[i]; continue; }
+            long rx = Math.round((map[0] * x + map[1] * y + map[2]) * 65536), ry = Math.round((map[3] * x + map[4] * y + map[5]) * 65536);
+            int c = bil(prev.room, w, (int) Math.max(0, Math.min(lim, rx)), (int) Math.max(0, Math.min(limY, ry)));
+            k.room[i] = a >= 1 ? c : mix2(fresh.room[i], c, Math.round(a * 256));
+        }
+        return k;
+    }
+
+    /** The line map as smooth curves (0.49): each line traced cell to cell into a chain (from its ends first, then closed loops), the chain
+     *  smoothed (two passes of a 5-point mean, ends fixed; a branch ends on the line it joins), and drawn as a soft stroke about 0.85 cells wide.
+     *  0 to 1, 1 where it is surely a line. Before, the cells were read in between (lineWeightCells), which draws a slanting line as steps. */
     static float[] lineWeight(byte[] map, int mw, int s, int w, int h) {
+        int mh = map.length / mw; float[] o = new float[w * h]; boolean[] seen = new boolean[map.length];
+        int[] nx = {1, 0, -1, 0, 1, -1, -1, 1}, ny = {0, 1, 0, -1, 1, 1, -1, -1};          // the 4 neighbours first, then the corners
+        double hw = 0.42 * s; int[] cx = new int[map.length], cy = new int[map.length];
+        for (int pass = 0; pass < 2; pass++) for (int j = 0; j < map.length; j++) {
+            if (map[j] == 0 || seen[j]) continue;
+            int x0 = j % mw, y0 = j / mw;
+            if (pass == 0) { int deg = 0; for (int d = 0; d < 8; d++) { int X = x0 + nx[d], Y = y0 + ny[d]; if (X >= 0 && Y >= 0 && X < mw && Y < mh && map[Y * mw + X] != 0) deg++; } if (deg != 1) continue; }
+            int n = 0, x = x0, y = y0; seen[j] = true; cx[n] = x; cy[n++] = y;
+            while (true) {
+                int bx = -1, by = -1, jx = -1, jy = -1;
+                for (int d = 0; d < 8 && bx < 0; d++) { int X = x + nx[d], Y = y + ny[d]; if (X < 0 || Y < 0 || X >= mw || Y >= mh || map[Y * mw + X] == 0) continue;
+                    if (!seen[Y * mw + X]) { bx = X; by = Y; } else if (jx < 0 && (n < 2 || X != cx[n - 2] || Y != cy[n - 2])) { jx = X; jy = Y; } }
+                if (bx < 0) { if (jx >= 0 && n > 1) { cx[n] = jx; cy[n++] = jy; } break; }    // the end: onto the line it joins, if any
+                seen[by * mw + bx] = true; cx[n] = bx; cy[n++] = by; x = bx; y = by;
+            }
+            double[] px = new double[n], py = new double[n];
+            for (int i = 0; i < n; i++) { px[i] = (cx[i] + 0.5) * s - 0.5; py[i] = (cy[i] + 0.5) * s - 0.5; }
+            for (int it = 0; it < 2; it++) { double[] qx = px.clone(), qy = py.clone();
+                for (int i = 1; i < n - 1; i++) { int r = Math.min(2, Math.min(i, n - 1 - i)); double sx = 0, sy = 0; for (int k = -r; k <= r; k++) { sx += qx[i + k]; sy += qy[i + k]; } px[i] = sx / (2 * r + 1); py[i] = sy / (2 * r + 1); } }
+            if (n == 1) stroke(o, w, h, px[0], py[0], px[0], py[0], hw);
+            for (int i = 0; i + 1 < n; i++) stroke(o, w, h, px[i], py[i], px[i + 1], py[i + 1], hw);
+        }
+        return o;
+    }
+    /** A soft stroke from (ax, ay) to (bx, by), half width hw, into o (the larger weight stays). */
+    private static void stroke(float[] o, int w, int h, double ax, double ay, double bx, double by, double hw) {
+        double dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, r = hw + 1;
+        int x0 = Math.max(0, (int) Math.floor(Math.min(ax, bx) - r)), x1 = Math.min(w - 1, (int) Math.ceil(Math.max(ax, bx) + r)), y0 = Math.max(0, (int) Math.floor(Math.min(ay, by) - r)), y1 = Math.min(h - 1, (int) Math.ceil(Math.max(ay, by) + r));
+        for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+            double t = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0, ex = ax + t * dx - x, ey = ay + t * dy - y;
+            float v = (float) Math.max(0, Math.min(1, hw + 0.5 - Math.sqrt(ex * ex + ey * ey)));
+            if (v > o[y * w + x]) o[y * w + x] = v;
+        }
+    }
+
+    /** The line map read in between its cells (0.46.1 to 0.48.8; kept for comparison): 0 to 1, 1 where it is surely a line. */
+    static float[] lineWeightCells(byte[] map, int mw, int s, int w, int h) {
         int mh = map.length / mw; float[] o = new float[w * h];
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
             float fx = Math.max(0, Math.min(mw - 1.001f, (x + 0.5f) / s - 0.5f)), fy = Math.max(0, Math.min(mh - 1.001f, (y + 0.5f) / s - 0.5f));
@@ -350,6 +407,8 @@ final class Sketch {
     }
 
     /** Bilinear read at 16.16 fixed point (x below (w - 1) << 16, y below (h - 1) << 16). */
+    /** A picture read between its pixels (16.16 fixed point), for the player's strip keys. */
+    static int pixel(int[] im, int w, int x, int y) { return bil(im, w, x, y); }
     private static int bil(int[] im, int w, int x, int y) {
         int x0 = x >> 16, y0 = y >> 16, ax = (x >> 8) & 255, ay = (y >> 8) & 255, i = y0 * w + x0;
         if (ax == 0 && ay == 0) return im[i];

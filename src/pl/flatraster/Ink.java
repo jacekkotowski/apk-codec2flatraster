@@ -29,10 +29,16 @@ final class Ink {
     /** The INK packet for a key picture, or null (no person mask: lines would land on the person; the next key then starts afresh).
      *  rgba: the frame as the models saw it (ow x oh); mask: the picture's person mask (w x h, 1 = person); cam: the background's movement since the
      *  last key picture {dx, dy, turn, zoom} (ShiftEstimator, measured gw pixels wide), or null. */
-    byte[] encode(byte[] rgba, int ow, int oh, byte[] mask, float[] cam, int gw) {
+    byte[] encode(byte[] rgba, int ow, int oh, byte[] mask, float[] cam, int gw) { return encode(rgba, ow, oh, mask, cam, gw, null); }
+
+    /** As encode; keep (w x h, or null): what the key before already shows (a strip key, 0.49), where the lines stay as they were, moved. */
+    byte[] encode(byte[] rgba, int ow, int oh, byte[] mask, float[] cam, int gw, boolean[] keep) {
         if (rgba == null || mask == null) { have = false; return null; }
         byte[] m = new byte[mw * mh];
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (mask[y * w + x] != 0) m[(y / s) * mw + x / s] = (byte) (person ? 2 : 1);
+        if (keep != null && have) for (int y = 0; y < mh; y++) for (int x = 0; x < mw; x++) {     // a cell is kept if its middle is
+            int px = Math.min(w - 1, x * s + s / 2), py = Math.min(h - 1, y * s + s / 2); if (keep[py * w + px] && m[y * mw + x] == 0) m[y * mw + x] = 3;
+        }
         byte[] out = new byte[mw * mh * 2 + 64];   // more than any cap
         int r = Exact.encodeInk(rgba, ow, oh, m, mw, mh, prev, have, guess(cam, gw, mw, have), person ? Math.max(maxBytes, MAX_BYTES_PERSON) : maxBytes, out);
         if (r < 0) { have = false; return null; }
