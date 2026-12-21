@@ -137,7 +137,12 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
             Exact.Coded c = null; byte[] pm = null;
             facePacket = null; coarseHead = 0;
             if (last.mask != null) {                                       // 0.48.5: only the part of the mask joined to the face is the person
-                byte[] kept = PuppetDraw.personOnly(last.mask, last.mw, last.mh, last.face != null ? last.face : timeMs - recentFaceMs <= FACE_KEEP_MS ? recentFace : null);
+                float[] fz = last.face != null ? last.face : timeMs - recentFaceMs <= FACE_KEEP_MS ? recentFace : null;
+                byte[] kept = PuppetDraw.personOnly(last.mask, last.mw, last.mh, fz);
+                if (kept != null && last.rgba != null) {                       // 0.48.8: the edge set by colour, then again only what is joined to the face
+                    byte[] cut = PuppetDraw.personOnly(PuppetDraw.refineMask(kept, last.mw, last.mh, last.rgba, last.ow, last.oh, Math.max(2, last.mw / PuppetDraw.REFINE_PART)), last.mw, last.mh, fz);
+                    if (cut != null) kept = cut;
+                }
                 int was = 0, now = 0; for (int i = 0; i < last.mask.length; i++) { was += last.mask[i]; if (kept != null) now += kept[i]; }
                 if (kept == null) last.maskNote += was > 0 ? ", no face: no person" : "";
                 else if (now < was) last.maskNote += ", kept the part with the face (" + 100 * now / was + "%)";

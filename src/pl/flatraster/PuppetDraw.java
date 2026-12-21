@@ -385,6 +385,56 @@ final class PuppetDraw {
         return o;
     }
 
+    /** 0.48.8: the person mask's edge set by colour. The pose model's mask is coarse at its edge and often takes a strip of the room round the
+     *  head (the owner: "the head is orange, the background usually blue or green"). Pixels within r of the edge (a window of side 2r + 1
+     *  holds both) go to the side whose mean colour nearby (window of side 4r + 1, sure pixels only, outside the band) is nearer, in YCbCr with
+     *  the brightness at half weight, and only when clearly nearer (REFINE_CLEAR); where one side has no sure pixels nearby the mask stays. m: mw x mh, 1 = person; rgba: ow x oh, the frame
+     *  the mask was made from (read at the same place). Returns a new mask, or m itself if r < 1. */
+    static final int REFINE_PART = 30;                                             // the edge band: a thirtieth of the mask's width each way
+    static final double REFINE_CLEAR = 0.5, REFINE_SEP = 12;                       // REFINE_SEP: the sides' mean colours at least this far apart                                        // squared distances: about 0.7 of the distance
+    static byte[] refineMask(byte[] m, int mw, int mh, byte[] rgba, int ow, int oh, int r) {
+        if (m == null || rgba == null || r < 1 || mw < 2 || mh < 2) return m;
+        byte[] o = refineOnce(m, mw, mh, rgba, ow, oh, r);
+        return refineOnce(o, mw, mh, rgba, ow, oh, r);                        // again from the new edge: narrow pockets (between neck and shoulder) need it
+    }
+    private static byte[] refineOnce(byte[] m, int mw, int mh, byte[] rgba, int ow, int oh, int r) {
+        int n = mw * mh, W1 = mw + 1;
+        float[] y = new float[n], cb = new float[n], cr = new float[n];
+        for (int j = 0; j < mh; j++) for (int i = 0; i < mw; i++) {
+            int o = 4 * (Math.min(oh - 1, j * oh / mh) * ow + Math.min(ow - 1, i * ow / mw)); float R = rgba[o] & 255, G = rgba[o + 1] & 255, B = rgba[o + 2] & 255;
+            y[j * mw + i] = 0.5f * (0.299f * R + 0.587f * G + 0.114f * B); cb[j * mw + i] = -0.169f * R - 0.331f * G + 0.5f * B; cr[j * mw + i] = 0.5f * R - 0.419f * G - 0.081f * B;
+        }
+        int[] im = new int[W1 * (mh + 1)];                                      // integral of the mask: the band
+        for (int j = 0; j < mh; j++) for (int i = 0; i < mw; i++) im[(j + 1) * W1 + i + 1] = m[j * mw + i] + im[j * W1 + i + 1] + im[(j + 1) * W1 + i] - im[j * W1 + i];
+        boolean[] band = new boolean[n];
+        for (int j = 0; j < mh; j++) for (int i = 0; i < mw; i++) { int a = box(im, W1, mw, mh, i, j, r), all = area(mw, mh, i, j, r); band[j * mw + i] = a > 0 && a < all; }
+        double[][] ip = new double[4][W1 * (mh + 1)], ir = new double[4][W1 * (mh + 1)];   // sums of y, cb, cr and the count, sure person and sure room
+        for (int j = 0; j < mh; j++) for (int i = 0; i < mw; i++) {
+            int k = j * mw + i, q = (j + 1) * W1 + i + 1; boolean sp = !band[k] && m[k] != 0, sr = !band[k] && m[k] == 0;
+            float[] v = {y[k], cb[k], cr[k], 1};
+            for (int c = 0; c < 4; c++) { ip[c][q] = (sp ? v[c] : 0) + ip[c][q - W1] + ip[c][q - 1] - ip[c][q - W1 - 1]; ir[c][q] = (sr ? v[c] : 0) + ir[c][q - W1] + ir[c][q - 1] - ir[c][q - W1 - 1]; }
+        }
+        byte[] o = m.clone();
+        for (int j = 0; j < mh; j++) for (int i = 0; i < mw; i++) {
+            int k = j * mw + i; if (!band[k]) continue;
+            double np = boxD(ip[3], W1, mw, mh, i, j, 2 * r), nr = boxD(ir[3], W1, mw, mh, i, j, 2 * r); if (np < 1 || nr < 1) continue;
+            double dp = 0, dr = 0, sep = 0;
+            for (int c = 0; c < 3; c++) { float v = c == 0 ? y[k] : c == 1 ? cb[k] : cr[k]; double mp = boxD(ip[c], W1, mw, mh, i, j, 2 * r) / np, mr = boxD(ir[c], W1, mw, mh, i, j, 2 * r) / nr; dp += (v - mp) * (v - mp); dr += (v - mr) * (v - mr); sep += (mp - mr) * (mp - mr); }
+            if (sep < REFINE_SEP * REFINE_SEP) continue;                       // the two sides look alike here: colour cannot tell them apart
+            if (m[k] != 0 ? dr < REFINE_CLEAR * dp : dp < REFINE_CLEAR * dr) o[k] = (byte) (1 - m[k]);   // only when clearly nearer the other side
+        }
+        return o;
+    }
+    private static int box(int[] s, int W1, int w, int h, int x, int y, int r) {
+        int x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+        return s[y1 * W1 + x1] - s[y0 * W1 + x1] - s[y1 * W1 + x0] + s[y0 * W1 + x0];
+    }
+    private static double boxD(double[] s, int W1, int w, int h, int x, int y, int r) {
+        int x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+        return s[y1 * W1 + x1] - s[y0 * W1 + x1] - s[y1 * W1 + x0] + s[y0 * W1 + x0];
+    }
+    private static int area(int w, int h, int x, int y, int r) { return (Math.min(w, x + r + 1) - Math.max(0, x - r)) * (Math.min(h, y + r + 1) - Math.max(0, y - r)); }
+
     /** 0.48.5: the person mask (mw x mh, 1 = person) cut to the parts joined to the face (points in picture fractions): mask pixels inside the
      *  face points' box and all mask pixels joined to them (4 neighbours). Null without a face or with no mask pixel in its box. The pose model
      *  alone took a heap of clothes for a person while the camera panned over the room (the owner's m1): a grey person band through the room. */

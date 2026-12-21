@@ -526,6 +526,36 @@ public class PuppetTest {
                         check(kept != null && kp1 == 250 && kp2 == 0 && PuppetDraw.personOnly(two, mw, mh, null) == null && PuppetDraw.personOnly(two, mw, mh, offAll) == null,
                               "person mask (0.48.5): the part with the face kept (" + kp1 + " of 250 px), the clothes dropped (" + kp2 + " left); no face or a face off the mask: no person");
                     }
+                    {   // 0.48.8: the mask's edge by colour. Rule set before measuring: a 6 px strip of background round an orange head on blue-green
+                        // 90% removed and at most 1% of the head lost; a mask 5 px short 80% regained; same colours on both sides: no change
+                        int mw = 240, mh = 320; byte[] rgb = new byte[mw * mh * 4], grey = new byte[mw * mh * 4]; java.util.Random rn = new java.util.Random(5);
+                        byte[] head = new byte[mw * mh], big = new byte[mw * mh], small = new byte[mw * mh];
+                        for (int yy = 0; yy < mh; yy++) for (int xx = 0; xx < mw; xx++) {
+                            double e = Math.hypot((xx - 120) / 60.0, (yy - 140) / 80.0);
+                            boolean in = e < 1 || (yy > 220 && Math.abs(xx - 120) < 100);                     // a head and shoulders
+                            int i = yy * mw + xx; head[i] = (byte) (in ? 1 : 0);
+                            int nz = rn.nextInt(31) - 15, o = 4 * i;
+                            int r0 = in ? 216 : 60, g0 = in ? 150 : 130, b0 = in ? 110 : 150;                    // skin; a blue-green wall
+                            rgb[o] = (byte) Math.max(0, Math.min(255, r0 + nz)); rgb[o + 1] = (byte) Math.max(0, Math.min(255, g0 + nz)); rgb[o + 2] = (byte) Math.max(0, Math.min(255, b0 + nz)); rgb[o + 3] = (byte) 255;
+                            int gv = 128 + nz; grey[o] = grey[o + 1] = grey[o + 2] = (byte) gv; grey[o + 3] = (byte) 255;
+                        }
+                        for (int yy = 0; yy < mh; yy++) for (int xx = 0; xx < mw; xx++) {                       // grown and shrunk by 6 and 5 px (square neighbourhoods)
+                            boolean any = false, all = true;
+                            for (int dy = -6; dy <= 6; dy++) for (int dx = -6; dx <= 6; dx++) { int X = xx + dx, Y = yy + dy; boolean v = X >= 0 && Y >= 0 && X < mw && Y < mh && head[Y * mw + X] != 0; any |= v; if (Math.abs(dx) <= 5 && Math.abs(dy) <= 5) all &= v || X < 0 || Y < 0 || X >= mw || Y >= mh; }
+                            big[yy * mw + xx] = (byte) (any ? 1 : 0); small[yy * mw + xx] = (byte) (all && head[yy * mw + xx] != 0 ? 1 : 0);
+                        }
+                        int r = Math.max(2, mw / PuppetDraw.REFINE_PART); long t0 = System.nanoTime();
+                        byte[] rb = PuppetDraw.refineMask(big, mw, mh, rgb, mw, mh, r); long ms = (System.nanoTime() - t0) / 1000000;
+                        byte[] rs = PuppetDraw.refineMask(small, mw, mh, rgb, mw, mh, r), rg = PuppetDraw.refineMask(big, mw, mh, grey, mw, mh, r);
+                        int halo = 0, haloLeft = 0, headN = 0, lost = 0, gap = 0, gapLeft = 0, gch = 0;
+                        for (int i = 0; i < mw * mh; i++) {
+                            if (head[i] != 0) { headN++; if (rb[i] == 0) lost++; if (small[i] == 0) { gap++; if (rs[i] == 0) gapLeft++; } }
+                            else if (big[i] != 0) { halo++; if (rb[i] != 0) haloLeft++; }
+                            if (rg[i] != big[i]) gch++;
+                        }
+                        check(haloLeft <= halo / 10 && lost <= headN / 100 && gapLeft <= gap / 5 && gch == 0,
+                              "person mask edge by colour (0.48.8): of a " + halo + " px strip of wall round the head " + (halo - haloLeft) + " removed, " + lost + " of " + headN + " head px lost; of " + gap + " px short " + (gap - gapLeft) + " regained; grey on grey " + gch + " changed (" + ms + " ms at 240 x 320)");
+                    }
                     check(PuppetDraw.uncovered(new float[]{0, 0, 0, 1}, 80, 107) == 0 && Math.abs(PuppetDraw.uncovered(new float[]{-8, 0, 0, 1}, 80, 107) - 0.1f) < 0.04f
                           && PuppetDraw.uncovered(new float[]{-4, 0, 0, 1}, 80, 107) < PuppetDraw.PAN_SHARE && PuppetDraw.uncovered(new float[]{-9, 0, 0, 1}, 80, 107) > PuppetDraw.PAN_SHARE,
                           "pan keys (0.48.5): a shift of 8 of 80 grey pixels leaves " + PuppetDraw.uncovered(new float[]{-8, 0, 0, 1}, 80, 107) + " of the view outside the key; a key above " + PuppetDraw.PAN_SHARE);
