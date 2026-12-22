@@ -24,6 +24,8 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     /** 0.48.5: a key picture also when the camera has panned so far that PuppetDraw.PAN_SHARE of the view lies outside the key picture, at least
      *  PAN_GAP_MS after the last key. Before, a pan waited for the key interval and the player smeared the key's edge across the new view. */
     static final long PAN_GAP_MS = 1000;
+    /** 0.49.1: a strip key may come this soon after the last key (a strip is cheap; a fast pan leaves less of the picture new each time). */
+    static final long STRIP_GAP_MS = 500;
     static final int SHIFT_RANGE = 10;                           // grey pixels searched each way for the background's movement, around where it should be (0.49.1)
     private float[] lastMove;                                    // the background movement sent with the last picture
     private boolean panDue;
@@ -67,7 +69,8 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         turnDue = turnKeys && lastKeyMs >= 0 && timeMs - lastKeyMs >= Math.max(sketch ? 2 * TURN_GAP_MS : TURN_GAP_MS, keyMs / 4)
                 && (sketch ? PuppetDraw.keyNeeded(inPixels(keyFace), inPixels(last.face), PuppetDraw.STRETCH_KEY_SKETCH, PuppetDraw.SCALE_KEY_SKETCH)
                            : PuppetDraw.keyNeeded(inPixels(keyFace), inPixels(last.face)));
-        panDue = lastKeyMs >= 0 && timeMs - lastKeyMs >= PAN_GAP_MS && lastMove != null
+        boolean stripMay = sketch && stripRun < PuppetDraw.STRIP_MAX && !keyPerson && last.face == null && timeMs - recentFaceMs > FACE_KEEP_MS;
+        panDue = lastKeyMs >= 0 && timeMs - lastKeyMs >= (stripMay ? STRIP_GAP_MS : PAN_GAP_MS) && lastMove != null
                 && PuppetDraw.uncovered(lastMove, keyGw, keyGh) > PuppetDraw.PAN_SHARE;
         faceBack = lastKeyMs >= 0 && keyFace == null && last.face != null && timeMs - lastKeyMs >= FACE_GAP_MS;   // last: the frame before this one
         boolean keyDue = forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue || panDue || faceBack;      // the person mask is only needed for a key picture
@@ -132,13 +135,15 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
 
     @Override public void encode(byte[] i420, long timeMs) throws java.io.IOException {
         boolean stripDue = sketch && panDue && !turnDue && !faceBack && !forceKey && lastKeyMs >= 0 && timeMs - lastKeyMs < keyMs && stripRun < PuppetDraw.STRIP_MAX && inkLines
-                && keyBox == null && last.face == null && last.body == null;   // 0.49.1: no person now or in the key before (a strip is painted as room)
+                && !keyPerson && last.face == null && timeMs - recentFaceMs > FACE_KEEP_MS;   // 0.49.1: no person now or in the key before (a strip is painted as room)
         if (stripDue && stripKey(timeMs)) { panKeyCount++; stripKeyCount++; panDue = false; lastMove = null; }
+        else if (panDue && timeMs - lastKeyMs < PAN_GAP_MS && !forceKey && !turnDue && !faceBack && timeMs - lastKeyMs < keyMs) panDue = false;   // early for a strip only: wait
         else if (forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue || panDue || faceBack) {
             if (!forceKey && lastKeyMs >= 0 && timeMs - lastKeyMs < keyMs) { if (turnDue) turnKeyCount++; else if (panDue) panKeyCount++; else if (faceBack) faceKeyCount++; }
             turnDue = false; panDue = false; faceBack = false; lastMove = null; stripRun = 0;
             Exact.Coded c = null; byte[] pm = null;
             facePacket = null; coarseHead = 0;
+            keyPerson = last.face != null || timeMs - recentFaceMs <= FACE_KEEP_MS;   // 0.49.1: the key may have a person (no strip keys on it)
             if (last.mask != null) {                                       // 0.48.5: only the part of the mask joined to the face is the person
                 float[] fz = last.face != null ? last.face : timeMs - recentFaceMs <= FACE_KEEP_MS ? recentFace : null;
                 byte[] kept = PuppetDraw.personOnly(last.mask, last.mw, last.mh, fz);
@@ -259,6 +264,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         return true;
     }
     private int stripRun, stripKeyCount, stripRefused;
+    private boolean keyPerson;
 
     /** The person's box (grey pixels, widened by 20%) from the face and body points, or null if there are none. */
     private static int[] personBox(Landmarks.Result r, int gw, int gh) {
