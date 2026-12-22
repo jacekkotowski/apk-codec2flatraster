@@ -694,6 +694,26 @@ public class PuppetTest {
         System.out.printf("     %d pictures at 2 a second, 160 x 120: %d bytes of points (%d B a picture), %d key pictures, file %d bytes%n", n, pointBytes, pointBytes / n, keys, file.length);
         Flat.destroy(flat); ex.close(); dec.close(); enc.close(); pd.close();
         stripTest(1); stripTest(2);
+        {   // 0.49.1: a pan faster than the search (q1). Rule (PLAN.md 0.49.1): a room 80 x 60 panned 9 grey pixels a picture (and 2 down) for
+            // 4 pictures, a person box with other content: every estimate within 1 pixel, also after a key; the fixed search must fail
+            int gw = 80, gh = 60; int[] box = {30, 20, 50, 45}; java.util.Random rq = new java.util.Random(7);
+            byte[][] pic = new byte[6][gw * gh];
+            for (int q = 0; q < 6; q++) for (int y = 0; y < gh; y++) for (int x = 0; x < gw; x++)
+                pic[q][y * gw + x] = (byte) (x >= box[0] && x < box[2] && y >= box[1] && y < box[3] ? rq.nextInt(256) : texture(x + 9 * q, y + 2 * q));
+            ShiftEstimator.Tracker tr = new ShiftEstimator.Tracker(); double worst = 0; StringBuilder gotq = new StringBuilder();
+            for (int q = 1; q <= 4; q++) { float[] e = tr.estimate(pic[0], pic[q], gw, gh, box, 10); worst = Math.max(worst, Math.max(Math.abs(e[0] + 9 * q), Math.abs(e[1] + 2 * q))); gotq.append(String.format(" %.1f,%.1f", e[0], e[1])); }
+            float[] fixed = ShiftEstimator.estimate(pic[0], pic[4], gw, gh, box, 10);
+            check(worst <= 1, "pan of 9 px a picture followed: worst " + String.format("%.2f", worst) + " px (" + gotq.toString().trim() + " against -9t, -2t)");
+            check(Math.abs(fixed[0] + 36) > 1, "the search from no movement fails there (" + String.format("%.1f, %.1f", fixed[0], fixed[1]) + " against -36, -8): the test sees the fault");
+            float[] after = tr.estimate(pic[4], pic[5], gw, gh, box, 10);
+            check(Math.abs(after[0] + 9) <= 1 && Math.abs(after[1] + 2) <= 1, "after a key the pan is still followed (" + String.format("%.1f, %.1f", after[0], after[1]) + " against -9, -2)");
+            float[] right = new ShiftEstimator.Tracker().estimate(pic[0], pic[1], gw, gh, box, 10);
+            ShiftEstimator.Tracker t3 = new ShiftEstimator.Tracker(); float[] m3 = null; for (int q = 1; q <= 3; q++) m3 = t3.estimate(pic[0], pic[q], gw, gh, box, 10);
+            byte[] flatG = new byte[gw * gh]; java.util.Arrays.fill(flatG, (byte) 90);
+            check(right != null && PuppetDraw.stripFits(pic[0], pic[3], gw, gh, box, m3), "a strip key stands on the true movement");
+            check(!PuppetDraw.stripFits(pic[0], pic[3], gw, gh, box, new float[]{-10, -6, 0, 1}), "a strip key is refused on a movement stopped at the search's edge (10 px when it is 27)");
+            check(!PuppetDraw.stripFits(flatG, flatG.clone(), gw, gh, box, new float[]{-9, 0, 0, 1}), "a strip key is refused on a flat wall (nothing shows the movement)");
+        }
         {   // 0.49: lines as smooth curves. Rule set before measuring: on a shallow slanting line (1 cell up every 4) the stroke's middle strays
             // from the true line at most half as far as the cells read in between, with darkness (weight per column) within 25%
             int s = 2, mw = 80, mh = 40, W = mw * s, H = mh * s; byte[] map = new byte[mw * mh];

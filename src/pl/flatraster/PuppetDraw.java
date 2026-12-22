@@ -390,6 +390,15 @@ final class PuppetDraw {
     // KEY) gives the camera movement since the key before, the KEY codes what the key before shows as one colour (mask 3), the INK keeps the lines
     // there as they were (moved), the EDGE has colours only in the strip; the player takes the room of the key before, moved, and paints the
     // strip, and keeps the person of the key before. Sketch only.
+    /** Whether a strip key may stand on the key before (0.49.1): the key's grey picture moved by mv (gw x gh grey pixels) must fit the present
+     *  one outside the person's box, at most STRIP_FIT of the misfit with no movement and at most STRIP_FIT_MAX grey levels, and at most
+     *  STRIP_NEW of the picture may be new. A wrong movement (a pan faster than the search) or a flat wall gives a whole key. */
+    static final double STRIP_FIT = 0.6, STRIP_FIT_MAX = 16, STRIP_NEW = 0.5;
+    static boolean stripFits(byte[] key, byte[] cur, int gw, int gh, int[] box, float[] mv) {
+        if (key == null || cur == null || mv == null || uncovered(mv, gw, gh) > STRIP_NEW) return false;
+        double fit = ShiftEstimator.residual(key, cur, gw, gh, box, mv), still = ShiftEstimator.residual(key, cur, gw, gh, box, new float[]{0, 0, 0, 1});
+        return fit != Double.MAX_VALUE && still != Double.MAX_VALUE && fit < STRIP_FIT * still && fit <= STRIP_FIT_MAX;
+    }
     static final int STRIP_MAX = 5;                                    // strip keys in a row before a whole key (each moved copy blurs a little)
 
     /** The STRIP packet: the movement (ShiftEstimator, grey pixels at gw) in the points' camera units, 4 x 2 bytes. */
@@ -489,7 +498,7 @@ final class PuppetDraw {
 
     /** The share of the present picture (w x h) the key picture does not cover, for the background movement m since the key (the same map the
      *  player uses: present pixel -> key pixel). 16 x 16 samples. 0.48.5: a pan of the camera asks for a key above PAN_SHARE, early enough
-     *  that the movement is still inside what the encoder's shift search reaches (10 of 80 grey pixels each way). */
+     *  that the movement is still inside what the encoder's shift search reaches (0.49.1: the search follows the pan, ShiftEstimator.Tracker). */
     static final float PAN_SHARE = 0.1f;
     static float uncovered(float[] m, int w, int h) {
         if (isStill(m) || w < 2 || h < 2) return 0;

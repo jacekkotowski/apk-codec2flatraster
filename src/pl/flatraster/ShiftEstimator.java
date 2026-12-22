@@ -13,39 +13,39 @@ final class ShiftEstimator {
      *  ((w - 1) / 2, (h - 1) / 2), turn in radians (positive: clockwise on the screen, y pointing down). box: {x0, y0, x1, y1} in pixels to leave out,
      *  or null. range: pixels searched each way. Returns {0, 0, 0, 1} when no movement fits clearly better than none (a flat or noisy background
      *  must not wander), and a plain shift (turn 0, zoom 1) unless the turn or zoom fits clearly better than the best shift. */
-    static float[] estimate(byte[] key, byte[] cur, int w, int h, int[] box, int range) {
+    static float[] estimate(byte[] key, byte[] cur, int w, int h, int[] box, int range) { return estimate(key, cur, w, h, box, range, 0, 0); }
+
+    /** The same, the shifts searched range pixels each way around (ox, oy) instead of around no movement (0.49.1: a fast pan, Tracker). */
+    static float[] estimate(byte[] key, byte[] cur, int w, int h, int[] box, int range, int ox, int oy) {
         int n = 2 * range + 1;
         double[][] sad = new double[n][n];
-        double best = Double.MAX_VALUE; int bx = 0, by = 0;
-        for (int dy = -range; dy <= range; dy++) for (int dx = -range; dx <= range; dx++) {
-            double s = 0; long c = 0;
-            for (int y = Math.max(0, dy); y < Math.min(h, h + dy); y++) for (int x = Math.max(0, dx); x < Math.min(w, w + dx); x++) {
-                if (box != null && x >= box[0] && x < box[2] && y >= box[1] && y < box[3]) continue;
-                s += Math.abs((cur[y * w + x] & 255) - (key[(y - dy) * w + (x - dx)] & 255)); c++;
-            }
-            double m = c > w * h / 8 ? s / c : Double.MAX_VALUE;            // too little of the picture left to judge: not a candidate
-            sad[dy + range][dx + range] = m;
+        double best = Double.MAX_VALUE; int bx = ox, by = oy;
+        for (int dy = oy - range; dy <= oy + range; dy++) for (int dx = ox - range; dx <= ox + range; dx++) {
+            double m = shiftCost(key, cur, w, h, box, dx, dy);
+            sad[dy - oy + range][dx - ox + range] = m;
             if (m < best) { best = m; bx = dx; by = dy; }
         }
-        double zero = sad[range][range];
+        double zero = ox == 0 && oy == 0 && range >= 0 ? sad[range][range] : shiftCost(key, cur, w, h, box, 0, 0);
         if (zero == Double.MAX_VALUE) return new float[]{0, 0, 0, 1};
         boolean shiftFits = best != Double.MAX_VALUE && best <= zero * 0.9 - 0.5;
         float fx = bx, fy = by;
-        if (bx > -range && bx < range) fx += parabola(sad[by + range][bx - 1 + range], sad[by + range][bx + range], sad[by + range][bx + 1 + range]);
-        if (by > -range && by < range) fy += parabola(sad[by - 1 + range][bx + range], sad[by + range][bx + range], sad[by + 1 + range][bx + range]);
+        int ix = bx - ox + range, iy = by - oy + range;                     // the best shift's place in sad
+        if (ix > 0 && ix < n - 1) fx += parabola(sad[iy][ix - 1], sad[iy][ix], sad[iy][ix + 1]);
+        if (iy > 0 && iy < n - 1) fy += parabola(sad[iy - 1][ix], sad[iy][ix], sad[iy + 1][ix]);
         // turns and zooms: tried near the two best shifts that are local minima (a turned picture's best plain shift can be a little off)
         int[][] cand = new int[2][]; double[] cv = {Double.MAX_VALUE, Double.MAX_VALUE};
-        for (int dy = -range; dy <= range; dy++) for (int dx = -range; dx <= range; dx++) {
-            double v = sad[dy + range][dx + range]; boolean min = v != Double.MAX_VALUE;
+        for (int jy = 0; jy < n; jy++) for (int jx = 0; jx < n; jx++) {
+            double v = sad[jy][jx]; boolean min = v != Double.MAX_VALUE;
             for (int ey = -1; ey <= 1 && min; ey++) for (int ex = -1; ex <= 1; ex++) {
-                int yy = dy + ey + range, xx = dx + ex + range;
+                int yy = jy + ey, xx = jx + ex;
                 if ((ex != 0 || ey != 0) && yy >= 0 && yy < n && xx >= 0 && xx < n && sad[yy][xx] < v) { min = false; break; }
             }
             if (!min) continue;
-            if (v < cv[0]) { cv[1] = cv[0]; cand[1] = cand[0]; cv[0] = v; cand[0] = new int[]{dx, dy}; }
-            else if (v < cv[1]) { cv[1] = v; cand[1] = new int[]{dx, dy}; }
+            int[] at = {jx - range + ox, jy - range + oy};
+            if (v < cv[0]) { cv[1] = cv[0]; cand[1] = cand[0]; cv[0] = v; cand[0] = at; }
+            else if (v < cv[1]) { cv[1] = v; cand[1] = at; }
         }
-        if (cand[0] == null) cand[0] = new int[]{0, 0};
+        if (cand[0] == null) cand[0] = new int[]{ox, oy};
         double cx = (w - 1) / 2.0, cy = (h - 1) / 2.0;
         double[] m = {0, 0, 0, 1}; double mv = Double.MAX_VALUE;
         for (int[] cs : cand) {
@@ -80,6 +80,43 @@ final class ShiftEstimator {
         boolean turnFits = mc != Double.MAX_VALUE && mc <= zero * 0.9 - 0.5 && mc <= shiftCost * 0.92 - 0.3;
         if (turnFits) return new float[]{(float) m[0], (float) m[1], (float) m[2], (float) m[3]};
         return shiftFits ? new float[]{fx, fy, 0, 1} : new float[]{0, 0, 0, 1};
+    }
+
+    /** Mean absolute difference of `cur` against `key` shifted by whole pixels (dx, dy) over the part that overlaps, outside the box; MAX_VALUE
+     *  when less than an eighth of the picture is left to judge. */
+    private static double shiftCost(byte[] key, byte[] cur, int w, int h, int[] box, int dx, int dy) {
+        double s = 0; long c = 0;
+        for (int y = Math.max(0, dy); y < Math.min(h, h + dy); y++) for (int x = Math.max(0, dx); x < Math.min(w, w + dx); x++) {
+            if (box != null && x >= box[0] && x < box[2] && y >= box[1] && y < box[3]) continue;
+            s += Math.abs((cur[y * w + x] & 255) - (key[(y - dy) * w + (x - dx)] & 255)); c++;
+        }
+        return c > w * h / 8 ? s / c : Double.MAX_VALUE;
+    }
+
+    /** How well the movement m {dx, dy, turn, zoom} explains `cur` from `key`: the mean absolute difference outside the box (grey levels), every
+     *  pixel, in-between pixels read; MAX_VALUE when too little overlaps. */
+    static double residual(byte[] key, byte[] cur, int w, int h, int[] box, float[] m) {
+        return cost(key, cur, w, h, box, (w - 1) / 2.0, (h - 1) / 2.0, new double[]{m[0], m[1], m[2], m[3]}, 1, true);
+    }
+
+    /** Follows the background through a pan (0.49.1): each picture's search starts where the room should be, the last estimate against the same
+     *  key plus the last picture's movement (after a new key: that movement alone, the key being the picture before). The same key and picture
+     *  asked again give the same answer. */
+    static final class Tracker {
+        private byte[] key, cur; private float[] est; private float vx, vy;
+        float[] estimate(byte[] k, byte[] c, int w, int h, int[] box, int range) {
+            if (k == c) return new float[]{0, 0, 0, 1};
+            if (k == key && c == cur && est != null) return est.clone();
+            boolean same = k == key && est != null;
+            float px = same ? est[0] + vx : vx, py = same ? est[1] + vy : vy;
+            int lx = Math.max(0, w / 2 - range), ly = Math.max(0, h / 2 - range);
+            int ox = Math.max(-lx, Math.min(lx, Math.round(px))), oy = Math.max(-ly, Math.min(ly, Math.round(py)));
+            float[] m = ShiftEstimator.estimate(k, c, w, h, box, range, ox, oy);
+            boolean none = m[0] == 0 && m[1] == 0 && m[2] == 0 && m[3] == 1;
+            if (none) { vx = 0; vy = 0; } else if (same) { vx = m[0] - est[0]; vy = m[1] - est[1]; } else { vx = m[0]; vy = m[1]; }
+            key = k; cur = c; est = m;
+            return m.clone();
+        }
     }
 
     /** Mean absolute difference of `cur` against `key` moved by the model m {dx, dy, turn, zoom} over every step-th pixel outside the box whose source

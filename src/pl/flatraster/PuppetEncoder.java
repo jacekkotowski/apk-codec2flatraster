@@ -24,7 +24,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     /** 0.48.5: a key picture also when the camera has panned so far that PuppetDraw.PAN_SHARE of the view lies outside the key picture, at least
      *  PAN_GAP_MS after the last key. Before, a pan waited for the key interval and the player smeared the key's edge across the new view. */
     static final long PAN_GAP_MS = 1000;
-    static final int SHIFT_RANGE = 10;                           // grey pixels searched each way for the background's movement
+    static final int SHIFT_RANGE = 10;                           // grey pixels searched each way for the background's movement, around where it should be (0.49.1)
     private float[] lastMove;                                    // the background movement sent with the last picture
     private boolean panDue;
     private int panKeyCount;
@@ -57,7 +57,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     }
 
     @Override public int codec() { return FrvWriter.PUPPET; }
-    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + (inkKeys > 0 ? "lines with " + inkKeys + " keys (" + inkChanges + " as changes), " + inkBytes + " B, " : "") + (edgeBytes > 0 ? "colours beside the lines " + edgeBytes + " B, " : "") + faceNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, " + panKeyCount + " for a pan (" + stripKeyCount + " as strips), " + faceKeyCount + " for a face seen again, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
+    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + (inkKeys > 0 ? "lines with " + inkKeys + " keys (" + inkChanges + " as changes), " + inkBytes + " B, " : "") + (edgeBytes > 0 ? "colours beside the lines " + edgeBytes + " B, " : "") + faceNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, " + panKeyCount + " for a pan (" + stripKeyCount + " as strips" + (stripRefused > 0 ? ", " + stripRefused + " whole: the room did not fit" : "") + "), " + faceKeyCount + " for a face seen again, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
             + (detectN > 0 ? ", points take " + detectSum / detectN + " ms (longest " + detectMax + "), longest gap " + maxGapMs + " ms" : "")
             + (mouthTrack ? ", mouth: " + mouthGiven + " frames, " + mouthFaces + " with a face" + (mouthCount > 0 ? " (" + mouthSum / mouthCount + " ms each, " + mouthSkipped + " left out while busy)" : "") + ", " + mouthSent + " sent, " + mouthBytes + " B"
                + (useShared ? ", using the pictures' face model" + (marks.mouthErr != null ? " (its own failed: " + marks.mouthErr + ")" : " (its own found no face)") : "") + (mouthNote != null ? ", " + mouthNote : "") : "")
@@ -68,7 +68,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
                 && (sketch ? PuppetDraw.keyNeeded(inPixels(keyFace), inPixels(last.face), PuppetDraw.STRETCH_KEY_SKETCH, PuppetDraw.SCALE_KEY_SKETCH)
                            : PuppetDraw.keyNeeded(inPixels(keyFace), inPixels(last.face)));
         panDue = lastKeyMs >= 0 && timeMs - lastKeyMs >= PAN_GAP_MS && lastMove != null
-                && (PuppetDraw.uncovered(lastMove, keyGw, keyGh) > PuppetDraw.PAN_SHARE || Math.max(Math.abs(lastMove[0]), Math.abs(lastMove[1])) >= SHIFT_RANGE - 1.5f);
+                && PuppetDraw.uncovered(lastMove, keyGw, keyGh) > PuppetDraw.PAN_SHARE;
         faceBack = lastKeyMs >= 0 && keyFace == null && last.face != null && timeMs - lastKeyMs >= FACE_GAP_MS;   // last: the frame before this one
         boolean keyDue = forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue || panDue || faceBack;      // the person mask is only needed for a key picture
         long d0 = System.nanoTime();
@@ -131,7 +131,8 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     private volatile String mouthNote;
 
     @Override public void encode(byte[] i420, long timeMs) throws java.io.IOException {
-        boolean stripDue = sketch && panDue && !turnDue && !faceBack && !forceKey && lastKeyMs >= 0 && timeMs - lastKeyMs < keyMs && stripRun < PuppetDraw.STRIP_MAX && inkLines;
+        boolean stripDue = sketch && panDue && !turnDue && !faceBack && !forceKey && lastKeyMs >= 0 && timeMs - lastKeyMs < keyMs && stripRun < PuppetDraw.STRIP_MAX && inkLines
+                && keyBox == null && last.face == null && last.body == null;   // 0.49.1: no person now or in the key before (a strip is painted as room)
         if (stripDue && stripKey(timeMs)) { panKeyCount++; stripKeyCount++; panDue = false; lastMove = null; }
         else if (forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue || panDue || faceBack) {
             if (!forceKey && lastKeyMs >= 0 && timeMs - lastKeyMs < keyMs) { if (turnDue) turnKeyCount++; else if (panDue) panKeyCount++; else if (faceBack) faceKeyCount++; }
@@ -239,7 +240,9 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
      *  too). Returns false, sending nothing, if the key could not be coded (a whole key follows). */
     private boolean stripKey(long timeMs) throws java.io.IOException {
         if (ink.map() == null || keyGrey == null) return false;
-        float[] mv = backgroundMove(); byte[] sp = PuppetDraw.stripPacket(mv, last.gw);
+        float[] mv = backgroundMove();
+        if (!PuppetDraw.stripFits(keyGrey, last.grey, last.gw, last.gh, moveBox(), mv)) { stripRefused++; return false; }   // 0.49.1: the moved room must fit
+        byte[] sp = PuppetDraw.stripPacket(mv, last.gw);
         boolean[] cov = PuppetDraw.covered(PuppetDraw.stripMove(sp, w), w, h);
         byte[] lev = new byte[w * h]; int nc = 0; for (int i = 0; i < lev.length; i++) if (cov[i]) { lev[i] = 3; nc++; }
         Exact.Coded c = ex.encodeMasked(flat, lev, PuppetDraw.keyBlock(w));
@@ -255,7 +258,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         keyGrey = last.grey; keyGw = last.gw; keyGh = last.gh; keyBox = personBox(last, last.gw, last.gh);
         return true;
     }
-    private int stripRun, stripKeyCount;
+    private int stripRun, stripKeyCount, stripRefused;
 
     /** The person's box (grey pixels, widened by 20%) from the face and body points, or null if there are none. */
     private static int[] personBox(Landmarks.Result r, int gw, int gh) {
@@ -269,9 +272,14 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     /** How the background has moved since the key picture's frame: {dx, dy, turn, zoom}, the shift in grey pixels (ShiftEstimator). */
     private float[] backgroundMove() {
         if (keyGrey == null || last.grey == null || last.gw != keyGw || last.gh != keyGh) return new float[]{0, 0, 0, 1};
-        int[] a = keyBox, b = personBox(last, last.gw, last.gh), box = a;
-        if (a != null && b != null) box = new int[]{Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])}; else if (b != null) box = b;
-        return ShiftEstimator.estimate(keyGrey, last.grey, last.gw, last.gh, box, SHIFT_RANGE);
+        return tracker.estimate(keyGrey, last.grey, last.gw, last.gh, moveBox(), SHIFT_RANGE);   // 0.49.1: the search follows a pan
+    }
+    private final ShiftEstimator.Tracker tracker = new ShiftEstimator.Tracker();
+    /** The part left out of the movement search: the person's box in the key and now, joined. */
+    private int[] moveBox() {
+        int[] a = keyBox, b = personBox(last, last.gw, last.gh);
+        if (a != null && b != null) return new int[]{Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])};
+        return b != null ? b : a;
     }
 
     /** Face points from picture fractions to pixels (x and y then have the same scale, as a turn of the head in the picture needs), or null. */
