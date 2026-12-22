@@ -5,6 +5,8 @@ package pl.dyktafon;
  * Noise per band comes from an optional measured sample plus continuous minimum tracking, so it follows changing noise.
  * Gain is a decision-directed Wiener filter, smoothed across bands to avoid musical noise.
  * The same estimate gives a likelihood-ratio speech score for voice activation.
+ * 2.9 (PLAN.md "2.9 test"): noise tracked by speech presence (t) and a pitch check that tells a voice, near or far, from noise (v, used by
+ * VoiceChain). MODE "old" is the 2.8 filter. Band weighting and rejection by speech presence were measured and left out (they cost background voices).
  */
 final class Denoiser {
     private static final int WINDOW = 31, WINDOWS = 4; // about 2 s of minimum tracking
@@ -23,13 +25,23 @@ final class Denoiser {
     boolean reduce = true;
     /** Lowest gain: 0.3 is gentle, 0.1 is strong. Higher values keep more noise and more of quiet consonants. */
     double floor = 0.18;
+    /** Which 2.9 parts run: letters t, v, m (m is VoiceChain's meeting level); "old" for none. Set by tests with -Ddn.mode. */
+    static final String MODE = System.getProperty("dn.mode") != null ? System.getProperty("dn.mode") : "tvm";
+    final boolean sppTrack = MODE.contains("t"), voiceCheck = MODE.contains("v");
+    /** Speech presence: a-priori speech-to-noise ratio under speech, 15 dB (Gerkmann and Hendriks 2012). */
+    private static final double XI = Math.pow(10, 1.5);
+    private final double[] spp, sppBar, ar, ai, winAc;
+    private int voicedHops, hopsSince; private double lastVoiced; double voicing;
 
     Denoiser(int fs, int maxBlock, double[] noiseProfile) {
         this.fs = fs; N = 256 * fs / 8000; HOP = N / 2; BINS = N / 2 + 1;
         win = new double[N]; ring = new double[N]; ola = new double[N]; re = new double[N]; im = new double[N];
         S = new double[BINS]; Smin = new double[BINS]; Stmp = new double[BINS]; noise = new double[BINS]; prevClean = new double[BINS]; g = new double[BINS]; g2 = new double[BINS];
         hist = new double[WINDOWS][BINS]; llr = new double[BINS];
+        spp = new double[BINS]; sppBar = new double[BINS]; ar = new double[N]; ai = new double[N]; winAc = new double[N];
         for (int i = 0; i < N; i++) win[i] = Math.sin(Math.PI * (i + 0.5) / N);
+        double w0 = 0; for (int i = 0; i < N; i++) w0 += win[i] * win[i];
+        for (int l = 0; l < N / 2; l++) { double a = 0; for (int i = 0; i + l < N; i++) a += win[i] * win[i + l]; winAc[l] = a / w0; } // the window's own fall with lag
         outQ = new double[Math.max(4 * N, 4 * maxBlock)];
         outW = N; // one window of silence is the filter's delay (32 ms)
         java.util.Arrays.fill(Smin, Double.MAX_VALUE); java.util.Arrays.fill(Stmp, Double.MAX_VALUE);
@@ -44,6 +56,9 @@ final class Denoiser {
 
     /** Average speech score since the last call; about 0 for noise, larger for speech. */
     double takeScore() { if (scoreN > 0) { lastScore = scoreSum / scoreN; scoreSum = 0; scoreN = 0; } return lastScore; }
+
+    /** Share of the windows since the last call that held a voice (pitch harmonics clearly above the noise), 0 to 1 (part v). */
+    double takeVoiced() { if (hopsSince > 0) { lastVoiced = (double) voicedHops / hopsSince; voicedHops = 0; hopsSince = 0; } return lastVoiced; }
 
     /** Speech-band level in dB since the last call. */
     double takeBandDb() { if (bandN > 0) { lastBand = 10 * Math.log10(bandSum / bandN + 1); bandSum = 0; bandN = 0; } return lastBand; }
@@ -78,8 +93,14 @@ final class Denoiser {
                 if (track < profile[k]) profile[k] += 0.0003 * (track - profile[k]); // quieter noise: let go slowly
                 target = Math.max(profile[k], track); // louder noise: follow at once
             } else target = track;
-            noise[k] = hops <= 12 && profile == null ? target : 0.9 * noise[k] + 0.1 * target;
+            if (!sppTrack) noise[k] = hops <= 12 && profile == null ? target : 0.9 * noise[k] + 0.1 * target;
+            else if (hops <= 5 && profile == null) noise[k] = hops == 1 ? p : noise[k] + (p - noise[k]) / hops;   // the first 80 ms: the room before speech
             double nn = noise[k] + 1e-6, post = p / nn;
+            // Speech presence in this band now, and (t) noise learnt from the frame as far as speech is absent
+            double pr = 1 / (1 + (1 + XI) * Math.exp(-Math.min(post, 500) * XI / (1 + XI)));
+            sppBar[k] = 0.9 * sppBar[k] + 0.1 * pr; if (sppBar[k] > 0.99) pr = Math.min(pr, 0.99);   // never stuck believing speech
+            spp[k] = pr;
+            if (sppTrack && !(hops <= 5 && profile == null)) noise[k] = 0.8 * noise[k] + 0.2 * ((1 - pr) * p + pr * noise[k]);
             double prio = 0.98 * prevClean[k] / nn + 0.02 * Math.max(post - 1, 0);
             double raw = Math.max(k >= 64 ? Math.min(1, floor * 1.6) : floor, prio / (prio + 1.25)); // above 2 kHz keep more: consonants are weak there
             prevClean[k] = raw * raw * p;
@@ -109,6 +130,7 @@ final class Denoiser {
         }
         // Smoothing gain across neighbouring bands reduces musical noise.
         for (int k = 0; k < BINS; k++) g2[k] = (g[Math.max(0, k - 1)] + 2 * g[k] + g[Math.min(BINS - 1, k + 1)]) / 4;
+        if (voiceCheck) voiceHop();
         if (reduce) {
             for (int k = 0; k < BINS; k++) { re[k] *= g2[k]; im[k] *= g2[k]; if (k > 0 && k < N / 2) { re[N - k] = re[k]; im[N - k] = -im[k]; } }
         } else for (int k = 1; k < N / 2; k++) { re[N - k] = re[k]; im[N - k] = -im[k]; }
@@ -119,6 +141,23 @@ final class Denoiser {
         System.arraycopy(ola, HOP, ola, 0, N - HOP);
         java.util.Arrays.fill(ola, N - HOP, N, 0);
         outW = (outW + HOP) % outQ.length;
+    }
+
+    /** (v) Is there a voice in this window? The cleaned sound's autocorrelation (inverse transform of its power below 4 kHz) must peak at a pitch
+     *  of 80 to 400 Hz, at least 0.45 of its zero lag after the window's own fall, and the speech bands must be above the noise (presence over
+     *  0.5 on average from 300 to 3400 Hz). A fan, hiss or a knock has no such peak; a steady hum is learnt as noise, so its presence is low. */
+    private void voiceHop() {
+        int top = Math.min(BINS - 1, 4000 * N / fs), lo = fs / 400, hi = Math.min(N / 2 - 1, fs / 80);
+        double sp = 0; int ns = 0;
+        for (int k = 0; k < BINS; k++) {
+            double gk = g2[k], p = k <= top && k > 0 ? (re[k] * re[k] + im[k] * im[k]) * gk * gk : 0;
+            ar[k] = p; ai[k] = 0; if (k > 0 && k < N / 2) { ar[N - k] = p; ai[N - k] = 0; }
+            if (k >= 300 * N / fs && k <= 3400 * N / fs) { sp += spp[k]; ns++; }
+        }
+        fft(ar, ai, true);
+        double best = 0; if (ar[0] > 0) for (int l = lo; l <= hi; l++) best = Math.max(best, ar[l] / (ar[0] * winAc[l]));
+        voicing = Math.min(1, best);
+        hopsSince++; if (voicing > 0.45 && ns > 0 && sp / ns > 0.5) voicedHops++;
     }
 
     private static void fft(double[] a, double[] b, boolean inv) {

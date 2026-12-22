@@ -23,6 +23,14 @@ final class VoiceChain {
     double level, rawLevel, meter, currentGain, peakOut;
     boolean inputClipped, frameClipped;
     private final double gateFloor; private final int gateFrames; private int gateHold; private double gateG = 1;
+    /** 2.9 meeting level (PLAN.md "2.9 test", part m): a voice found by the denoiser's pitch check opens the gate and lets the automatic level rise
+     *  at MEET_RISE a frame towards it, however quiet; sound that is not speech never raises the level. */
+    final boolean meeting = Denoiser.MODE.contains("m") && Denoiser.MODE.contains("v");
+    static final double MEET_RISE = 0.12;
+    /** As in a radio's AGC: after a peak pulled the level down, it holds this long before it may rise towards a quieter voice (no pumping
+     *  inside one talker's speech; the next talker, near or far, is met after a pause). */
+    static final int HANG_MS = 1000;
+    private int voiceHold, hang; private final int hangFrames; double voiced;
     private final Compressor comp;
     private final Limiter limiter;
 
@@ -36,7 +44,8 @@ final class VoiceChain {
         limiter = new Limiter(ceiling, 64 * fs / 8000, fs);
         int frameMs = frameSamples * 1000 / fs;
         gateFloor = Math.pow(10, -Math.abs(gateDb) / 20); gateFrames = Math.max(1, 300 / frameMs);
-        n = frameSamples; x = new double[n];
+        n = frameSamples; x = new double[n]; hangFrames = Math.max(1, HANG_MS / frameMs);
+        if (meeting) gain = scale;   // 2.9: start at 0 dB, not 12 dB above it: the level rises on the first voice, so a recording no longer opens with its room noise 15 dB too loud
         den = new Denoiser(fs, n, noiseProfile); den.reduce = denoise; den.floor = floor;
         vad = new Vad(frameMs);
         trebleK = treble == 0 ? 0 : treble == 1 ? 1.0 : 2.2;
@@ -57,10 +66,13 @@ final class VoiceChain {
         for (int i = 0; i < n; i++) { if (Math.abs(pcm[i]) >= 32000) inputClipped = true; double v = pcm[i]; double y = hb0 * v + z1; z1 = hb1 * v - ha1 * y + z2; z2 = hb2 * v - ha2 * y; x[i] = y; sum += y * y; }
         den.process(x, n);
         den.takeScore();
+        voiced = den.takeVoiced();
+        if (voiced > 0) voiceHold = gateFrames; else if (voiceHold > 0) voiceHold--;   // words have unvoiced parts: hold 300 ms
         boolean voice = vad.update(den.takeBandDb(), sensitivity, hold);
         meter = vad.meter;
         // Noise gate: lowers pauses only. Denoiser delay gives it a head start, and the hold protects word endings.
-        if (vad.aboveDb > 6) gateHold = gateFrames; else if (gateHold > 0) gateHold--;
+        // 2.9: a voice opens it too (measured: better than loudness alone or a voice alone)
+        if (vad.aboveDb > 6 || (meeting && voiceHold > 0)) gateHold = gateFrames; else if (gateHold > 0) gateHold--;
         double gateTarget = gateHold > 0 ? 1 : gateFloor;
         for (int i = 0; i < n; i++) { gateG += (gateTarget > gateG ? gateUp : gateDown) * (gateTarget - gateG); x[i] *= gateG; }
         double rms = Math.sqrt(sum / n), peak = 1;
@@ -73,7 +85,11 @@ final class VoiceChain {
         else {
             // Automatic level: aim well below full scale, fall quickly and rise slowly.
             double want = Math.min(maxAutoGain, autoPeak / peak);
-            if (want < gain) target = gain + 0.4 * (want - gain);
+            if (want < gain) { target = gain + 0.4 * (want - gain); hang = hangFrames; }
+            else if (meeting) {                                  // rise only on a voice heard now, after the hang
+                if (hang > 0) { hang--; target = gain; }
+                else target = voiced > 0 ? gain + MEET_RISE * (want - gain) : gain;
+            }
             else if (rms > 2 * rmsFloor) target = gain + 0.04 * (want - gain);
             else target = gain;
         }
