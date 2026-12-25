@@ -242,7 +242,7 @@ static inline void ink_room_blur(uint8_t *g, const uint8_t *region, int w, int h
 }
 
 /* The room's edges, thinned, before the length rule: grey w x h, mask w x h (1 = person). scratch: 8*w*h bytes. */
-static inline void ink_edges(const uint8_t *grey, const uint8_t *mask, int w, int h, uint8_t *e, uint8_t *scratch) {
+static inline void ink_edges(const uint8_t *grey, const uint8_t *mask, const uint8_t *net, int w, int h, uint8_t *e, uint8_t *scratch) {
     size_t n = (size_t)w * h; uint8_t *sm = scratch, *pm = scratch + n, *cs = scratch + 2 * n;
     ink_bilateral(grey, sm, w, h);
     int whole = 0; if (mask) for (size_t i = 0; i < n && !whole; i++) whole = mask[i] == 2 || mask[i] == 5;
@@ -254,6 +254,7 @@ static inline void ink_edges(const uint8_t *grey, const uint8_t *mask, int w, in
     } else if (mask) { ink_dilate(mask, pm, w, h); for (size_t i = 0; i < n; i++) pm[i] = !pm[i]; }      /* pm: the room */
     if (mask && INK_R_BLUR > 0) ink_room_blur(sm, pm, w, h, (w > h ? w : h) >= INK_R_BLUR ? 2 : 1);
     ink_canny(sm, e, w, h, mask ? pm : NULL, cs);
+    if (net) for (size_t i = 0; i < n; i++) e[i] = (net[i] & 64) || (e[i] && !(net[i] & 128));   /* a net's lines (Ink.net): with ours, or in their place */
     if (mask) for (size_t i = 0; i < n; i++) if (!pm[i]) e[i] = 0;
     if (whole) memcpy(cs, pm, n);                                     /* the regions, kept past the thinning (which uses pm) */
     ink_thin(e, w, h, pm);
@@ -276,13 +277,18 @@ static inline int ink_encode(const uint8_t *grey, const uint8_t *mask, int w, in
     size_t n = (size_t)w * h; int r = -1;
     uint8_t *mem = (uint8_t *)malloc(14 * n + 2 * (size_t)cap); if (!mem) return -1;
     uint8_t *thin = mem, *fresh = mem + n, *moved = mem + 2 * n, *kept = mem + 3 * n, *scratch = mem + 4 * n, *a = mem + 14 * n, *b = a + cap;
-    uint8_t *em = NULL; int strip = 0, soft = 0;
+    uint8_t *em = NULL, *net = NULL, *plain = NULL; int strip = 0, soft = 0, nets = 0;
+    if (mask) for (size_t i = 0; i < n && !nets; i++) nets = mask[i] & 0xc0;
+    if (nets) {                                                       /* the net's lines ride in the mask's two top bits */
+        net = (uint8_t *)malloc(2 * n); if (!net) { free(mem); return -1; } plain = net + n;
+        for (size_t i = 0; i < n; i++) { net[i] = mask[i] & 0xc0; plain[i] = mask[i] & 0x3f; } mask = plain;
+    }
     if (mask) for (size_t i = 0; i < n && !soft; i++) soft = mask[i] == 5;     /* 5 (FaceLines): the person, but a line found again stays where it was: */
-    if (soft) { em = (uint8_t *)malloc(n); if (!em) { free(mem); return -1; } for (size_t i = 0; i < n; i++) em[i] = mask[i]; }   /* the face lies still in its canvas */
+    if (soft) { em = (uint8_t *)malloc(n); if (!em) { free(net); free(mem); return -1; } for (size_t i = 0; i < n; i++) em[i] = mask[i]; }   /* the face lies still in its canvas */
                                     /* 0.49: mask 3, what the key before already shows (a strip key): lines found */
     if (mask) for (size_t i = 0; i < n && !strip; i++) strip = mask[i] == 3;   /* there as in the room (they place the movement), kept as moved */
-    if (strip) { em = (uint8_t *)malloc(n); if (!em) { free(mem); return -1; } for (size_t i = 0; i < n; i++) em[i] = mask[i] == 3 ? 0 : mask[i]; }
-    ink_edges(grey, em ? em : mask, w, h, thin, scratch);
+    if (strip) { em = (uint8_t *)malloc(n); if (!em) { free(net); free(mem); return -1; } for (size_t i = 0; i < n; i++) em[i] = mask[i] == 3 ? 0 : mask[i]; }
+    ink_edges(grey, em ? em : mask, net, w, h, thin, scratch);
     free(em);
     int len = (w > h ? w : h) > INK_FINE ? 2 * INK_LEN : INK_LEN, na = -1;
     for (int tries = 0; tries < 5; tries++, len *= 2) {                 /* the length rule; a busy room drops its shorter fragments to fit */
@@ -304,7 +310,7 @@ static inline int ink_encode(const uint8_t *grey, const uint8_t *mask, int w, in
     }
     if (nb >= 0 && (na < 0 || nb <= na || strip)) {                     /* a strip key always as a change: a fresh map would drop the kept lines */ memcpy(out, b, (size_t)nb); memcpy(prev, kept, n); r = nb; }
     else if (na >= 0) { memcpy(out, a, (size_t)na); memcpy(prev, fresh, n); r = na; }
-    free(mem);
+    free(net); free(mem);
     return r;
 }
 #endif

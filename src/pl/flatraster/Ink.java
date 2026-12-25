@@ -23,6 +23,9 @@ final class Ink {
     /** The byte cap of a fresh rich map (room and body; the face has its own packet). */
     static int richBytes = 3500;
 
+    /** A line map found by a net for the next rich picture (mw x mh: 64 a line, 128 set in all when it replaces the edge finder), or null. */
+    static volatile byte[] net;
+
     final int w, h, s, mw, mh;
     /** Sketch: the person's own lines too (faces, hair, glasses, clothes), traced with the person's own thresholds (jni/ink.h INK_P_K10). */
     boolean person;
@@ -46,6 +49,7 @@ final class Ink {
         if (keep != null && have) for (int y = 0; y < mh; y++) for (int x = 0; x < mw; x++) {     // a cell is kept if its middle is
             int px = Math.min(w - 1, x * s + s / 2), py = Math.min(h - 1, y * s + s / 2); if (keep[py * w + px] && m[y * mw + x] == 0) m[y * mw + x] = 3;
         }
+        byte[] nt = net; if (rich && nt != null && nt.length == m.length) for (int i = 0; i < m.length; i++) m[i] |= (byte) (nt[i] & 0xc0);
         byte[] out = new byte[mw * mh * 2 + 64];   // more than any cap
         int r = Exact.encodeInk(rgba, ow, oh, m, mw, mh, prev, have, guess(cam, gw, mw, have), rich ? richBytes : person ? Math.max(maxBytes, MAX_BYTES_PERSON) : maxBytes, out);
         if (r < 0) { have = false; return null; }

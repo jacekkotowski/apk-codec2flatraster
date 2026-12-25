@@ -13,6 +13,8 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     /** Sketch detail (the setting): Rich sends lines and colours from the camera's full frame, the face's own lines (FaceLines) and the pupils;
      *  off is "Fewest bytes", the stream of 0.50. Read when a recording starts (rich). */
     static volatile boolean richDetail = true;
+    /** The person mask's edge set by colour (0.48.8); not needed with a finer mask (multiclass segmentation, tools/cues). */
+    static boolean colourEdge = true;
     final boolean rich = richDetail && sketch;
     private final Points points = new Points(rich ? PuppetDraw.SIZES_RICH : PuppetDraw.SIZES);
     private final FaceLines.Writer fine = new FaceLines.Writer();
@@ -154,7 +156,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
                 float[] fz = last.face != null ? last.face : timeMs - recentFaceMs <= FACE_KEEP_MS ? recentFace : null;
                 byte[] kept = PuppetDraw.personOnly(last.mask, last.mw, last.mh, fz);
                 if (kept != null && last.rgba != null) {                       // 0.48.8: the edge set by colour, then again only what is joined to the face
-                    byte[] cut = PuppetDraw.personOnly(PuppetDraw.refineMask(kept, last.mw, last.mh, last.rgba, last.ow, last.oh, Math.max(2, last.mw / PuppetDraw.REFINE_PART)), last.mw, last.mh, fz);
+                    byte[] cut = PuppetDraw.personOnly(colourEdge ? PuppetDraw.refineMask(kept, last.mw, last.mh, last.rgba, last.ow, last.oh, Math.max(2, last.mw / PuppetDraw.REFINE_PART)) : kept, last.mw, last.mh, fz);
                     if (cut != null) kept = cut;
                 }
                 int was = 0, now = 0; for (int i = 0; i < last.mask.length; i++) { was += last.mask[i]; if (kept != null) now += kept[i]; }

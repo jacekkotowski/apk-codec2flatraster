@@ -8,7 +8,7 @@ public class RunClip {
         int w = Integer.getInteger("w", 480), h = Integer.getInteger("h", 360), W = 640, H = 480, fb = W * H * 3 / 2; Landmarks.clip = a[0]; Landmarks.dir = a[1];
         boolean rich = a[3].equals("rich"); int n = (int) (Files.size(Paths.get(a[0])) / fb);
         try { PuppetEncoder.class.getDeclaredField("richDetail").setBoolean(null, rich); FrvWriter.class.getDeclaredField("puppetVersion").setInt(null, rich ? 9 : 8); } catch (NoSuchFieldException old) { if (rich) throw old; }   // 0.50 has neither
-        for (String s : System.getProperty("set", "").split(",")) if (s.contains("=")) { String[] k = s.split("="); String[] c = k[0].split("\\."); Class.forName("pl.flatraster." + c[0]).getDeclaredField(c[1]).setInt(null, Integer.parseInt(k[1])); }
+        for (String s : System.getProperty("set", "").split(",")) if (s.contains("=")) { String[] k = s.split("="); String[] c = k[0].split("\\."); java.lang.reflect.Field q = Class.forName("pl.flatraster." + c[0]).getDeclaredField(c[1]); if (q.getType() == boolean.class) q.setBoolean(null, k[1].equals("true")); else q.setInt(null, Integer.parseInt(k[1])); }
         long fl = Flat.create(w, h, 8); Flat.setRound(fl, 1); Flat.setTrack(fl, 0, 2); byte[] i420 = new byte[w * h * 3 / 2]; int[] argb = new int[w * h];
         long[] by = new long[16]; int[] cnt = new int[16]; File out = new File(a[2]); long total; String note; StringBuilder log = new StringBuilder();
         try (RandomAccessFile rf = new RandomAccessFile(a[0], "r")) {
