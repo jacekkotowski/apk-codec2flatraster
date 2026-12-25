@@ -350,6 +350,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
                 PictureEncoder.Sink sink = (type, t, d) -> { FrvWriter fw2 = writer; if (fw2 != null) fw2.write(type, t, d, 0, d.length); };
                 e = wantCodec == FrvWriter.PUPPET ? new PuppetEncoder(this, flat, fw, fh, keySec, sink)
                         : wantCodec == FrvWriter.EXACT ? new ExactEncoder(flat, fw, fh, keySec, sink) : new VideoEncoder(wantCodec, fw, fh, fps, kbps * 1000, keySec, sink);
+                FrvWriter.puppetVersion = e instanceof PuppetEncoder && ((PuppetEncoder) e).rich ? FrvWriter.VERSION_RICH : FrvWriter.VERSION_COARSE;   // what this encoder really sends
                 writer = new FrvWriter(f, e.codec(), fw, fh, VoiceBridge.bitstream(), voiceQ);
             } catch (Exception ex) {
                 if (e != null) e.close();
@@ -536,6 +537,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
                 PuppetEncoder.mouthTrack = o.optBoolean("pmouth", true);
                 PuppetEncoder.inkLines = o.optBoolean("pink", true);
                 PuppetEncoder.sketch = PuppetPlayback.sketch = o.optBoolean("plook", true);   // Sketch (0.46): sends the light stream and draws Puppet files as ink and watercolour
+                PuppetEncoder.richDetail = o.optBoolean("pdet", true);        // Sketch detail: Rich (about 8 kbit/s with voice) or Fewest bytes (as 0.50)
                 smooth = Math.max(0, Math.min(6, o.optInt("smooth", smooth)));
                 palSec = Math.max(-1, Math.min(600, o.optInt("pal", palSec)));
                 cleanLvl = Math.max(1, Math.min(3, o.optInt("clean", cleanLvl)));

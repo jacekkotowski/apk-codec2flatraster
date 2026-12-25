@@ -50,6 +50,17 @@
                           /* else 1 (0.48.4: the owner's 360 x 480 gives a 240-pixel map, already coarser, and radius 2 lost the room's ink: "the */
                           /* surrounding is missing the ink"; on the clips at that size radius 1 keeps window frames and ceilings, 2 lost them). 0: off */
 
+#define INK_FINE 320       /* a line map longer than this is Rich's (2026-12-25, tools/cues) */
+#ifndef INK_F_K10
+#define INK_F_K10 10
+#define INK_F_MIN 24
+#define INK_F_HI 90
+#endif
+#ifndef INK_C_K10
+#define INK_C_K10 7        /* the face in its canvas (region 3, mask 5) */
+#define INK_C_D 16
+#endif
+
 static const uint8_t INK_PAL[6] = {0, 0, 0, 255, 255, 255};
 
 /* Grey (BT.601) of the RGBA frame (ow x oh) averaged into w x h. */
@@ -93,9 +104,9 @@ static inline int ink_hi(const uint16_t *mag, size_t n, const uint8_t *region, i
     int hi = k10 * p90 / 10; return hi < lo_ ? lo_ : hi > hi_ ? hi_ : hi;
 }
 
-/* region: 0 no lines, 1 the room, 2 the person (own thresholds); NULL: all room. */
+/* region: 0 no lines, 1 the room, 2 the person (own thresholds), 3 the face in its canvas; NULL: all room. */
 static inline void ink_canny(const uint8_t *g, uint8_t *e, int w, int h, const uint8_t *region, uint8_t *scratch) {
-    size_t n = (size_t)w * h;
+    size_t n = (size_t)w * h; int fine = (w > h ? w : h) > INK_FINE;   /* Rich's full-size map: a slope is spread over more pixels, so it is less steep */
     int16_t *gx = (int16_t *)scratch, *gy = gx + n; uint16_t *mag = (uint16_t *)(gy + n);
     for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
         int a = ink_at(g, w, h, x - 1, y - 1), b = ink_at(g, w, h, x, y - 1), c = ink_at(g, w, h, x + 1, y - 1);
@@ -104,7 +115,7 @@ static inline void ink_canny(const uint8_t *g, uint8_t *e, int w, int h, const u
         int sx = (c + 2 * f + r) - (a + 2 * d + p), sy = (p + 2 * q + r) - (a + 2 * b + c);
         size_t i = (size_t)y * w + x; gx[i] = (int16_t)sx; gy[i] = (int16_t)sy; mag[i] = (uint16_t)(abs(sx) + abs(sy));
     }
-    int his[3] = {0, ink_hi(mag, n, region, 1, INK_HI_K10, INK_HI_MIN, INK_HI), ink_hi(mag, n, region, 2, INK_P_K10, INK_P_MIN, INK_HI)};
+    int his[4] = {0, ink_hi(mag, n, region, 1, fine ? INK_F_K10 : INK_HI_K10, fine ? INK_F_MIN : INK_HI_MIN, fine ? INK_F_HI : INK_HI), ink_hi(mag, n, region, 2, fine ? 8 : INK_P_K10, INK_P_MIN, INK_HI), region ? ink_hi(mag, n, region, 3, INK_C_K10, INK_P_MIN, INK_HI) : 0};
     memset(e, 0, n);                                                  /* 0 none, 1 weak, 2 strong, after thinning to the ridge */
     const float T1 = 0.41421356f, T2 = 2.41421356f;                   /* tan 22.5 and 67.5 degrees */
     for (int y = 1; y < h - 1; y++) for (int x = 1; x < w - 1; x++) {
@@ -114,14 +125,14 @@ static inline void ink_canny(const uint8_t *g, uint8_t *e, int w, int h, const u
         if (ay < ax * T1) keep = m > mag[i - 1] && m >= mag[i + 1];
         else if (ay > ax * T2) keep = m > mag[i - w] && m >= mag[i + w];
         else { int s = (gx[i] ^ gy[i]) < 0 ? -1 : 1; keep = m > mag[i - w - s] && m > mag[i + w + s]; }
-        if (keep && rg == 2) {                                        /* the person: a border, not shading (contrast and sharpness across it) */
+        if (keep && rg >= 2) {                                        /* the person: a border, not shading (contrast and sharpness across it) */
             float gl = sqrtf((float)gx[i] * gx[i] + (float)gy[i] * gy[i]), nx = gx[i] / gl, ny = gy[i] / gl;
-            int lo1 = 255, hi1 = 0, lo5 = 255, hi5 = 0;                /* brightness range across the edge over 3 and over 11 pixels: a border or a */
+            int near = rg == 3 || fine ? 2 : 1, lo1 = 255, hi1 = 0, lo5 = 255, hi5 = 0;                /* brightness range across the edge over 3 and over 11 pixels: a border or a */
             for (int t = -5; t <= 5; t++) {                            /* thin line (a glasses frame) has most of it within 3, shading spreads it out */
                 int v = ink_at(g, w, h, (int)lrintf(x + t * nx), (int)lrintf(y + t * ny));
-                if (v < lo5) lo5 = v; if (v > hi5) hi5 = v; if (t >= -1 && t <= 1) { if (v < lo1) lo1 = v; if (v > hi1) hi1 = v; }
+                if (v < lo5) lo5 = v; if (v > hi5) hi5 = v; if (t >= -near && t <= near) { if (v < lo1) lo1 = v; if (v > hi1) hi1 = v; }
             }
-            keep = hi5 - lo5 >= INK_P_D && 10 * (hi1 - lo1) >= INK_P_S10 * (hi5 - lo5);
+            keep = hi5 - lo5 >= (rg == 3 ? INK_C_D : fine ? 16 : INK_P_D) && 10 * (hi1 - lo1) >= INK_P_S10 * (hi5 - lo5);
         }
         if (keep) e[i] = m > hi ? 2 : 1;
     }
@@ -234,19 +245,19 @@ static inline void ink_room_blur(uint8_t *g, const uint8_t *region, int w, int h
 static inline void ink_edges(const uint8_t *grey, const uint8_t *mask, int w, int h, uint8_t *e, uint8_t *scratch) {
     size_t n = (size_t)w * h; uint8_t *sm = scratch, *pm = scratch + n, *cs = scratch + 2 * n;
     ink_bilateral(grey, sm, w, h);
-    int whole = 0; if (mask) for (size_t i = 0; i < n && !whole; i++) whole = mask[i] == 2;
+    int whole = 0; if (mask) for (size_t i = 0; i < n && !whole; i++) whole = mask[i] == 2 || mask[i] == 5;
     if (whole) {                                                      /* Sketch: the person's lines too, with its own thresholds, but none within */
         uint8_t *in = cs, *out = cs + n;                              /* 2 pixels of its outline (the player draws the outline) */
         for (size_t i = 0; i < n; i++) in[i] = !mask[i];
         ink_dilate(mask, out, w, h); ink_dilate(in, pm, w, h);
-        for (size_t i = 0; i < n; i++) pm[i] = out[i] && pm[i] ? 0 : mask[i] ? 2 : 1;
+        for (size_t i = 0; i < n; i++) pm[i] = mask[i] == 4 || (out[i] && pm[i]) ? 0 : mask[i] == 5 ? 3 : mask[i] ? 2 : 1;   /* 4: no lines here (the face, sent on its own: FaceLines) */
     } else if (mask) { ink_dilate(mask, pm, w, h); for (size_t i = 0; i < n; i++) pm[i] = !pm[i]; }      /* pm: the room */
     if (mask && INK_R_BLUR > 0) ink_room_blur(sm, pm, w, h, (w > h ? w : h) >= INK_R_BLUR ? 2 : 1);
     ink_canny(sm, e, w, h, mask ? pm : NULL, cs);
     if (mask) for (size_t i = 0; i < n; i++) if (!pm[i]) e[i] = 0;
     if (whole) memcpy(cs, pm, n);                                     /* the regions, kept past the thinning (which uses pm) */
     ink_thin(e, w, h, pm);
-    if (whole) ink_drop_short_in(e, w, h, INK_P_LEN, cs, 2);
+    if (whole) { ink_drop_short_in(e, w, h, (w > h ? w : h) > INK_FINE ? 2 * INK_P_LEN : INK_P_LEN, cs, 2); ink_drop_short_in(e, w, h, 6 * INK_P_LEN / 5, cs, 3); }
 }
 
 /* The kept map: old lines (moved) the frame still supports, plus new fragments of at least len pixels away from them. scratch: 2*w*h. */
@@ -265,12 +276,15 @@ static inline int ink_encode(const uint8_t *grey, const uint8_t *mask, int w, in
     size_t n = (size_t)w * h; int r = -1;
     uint8_t *mem = (uint8_t *)malloc(14 * n + 2 * (size_t)cap); if (!mem) return -1;
     uint8_t *thin = mem, *fresh = mem + n, *moved = mem + 2 * n, *kept = mem + 3 * n, *scratch = mem + 4 * n, *a = mem + 14 * n, *b = a + cap;
-    uint8_t *em = NULL; int strip = 0;                                  /* 0.49: mask 3, what the key before already shows (a strip key): lines found */
+    uint8_t *em = NULL; int strip = 0, soft = 0;
+    if (mask) for (size_t i = 0; i < n && !soft; i++) soft = mask[i] == 5;     /* 5 (FaceLines): the person, but a line found again stays where it was: */
+    if (soft) { em = (uint8_t *)malloc(n); if (!em) { free(mem); return -1; } for (size_t i = 0; i < n; i++) em[i] = mask[i]; }   /* the face lies still in its canvas */
+                                    /* 0.49: mask 3, what the key before already shows (a strip key): lines found */
     if (mask) for (size_t i = 0; i < n && !strip; i++) strip = mask[i] == 3;   /* there as in the room (they place the movement), kept as moved */
     if (strip) { em = (uint8_t *)malloc(n); if (!em) { free(mem); return -1; } for (size_t i = 0; i < n; i++) em[i] = mask[i] == 3 ? 0 : mask[i]; }
-    ink_edges(grey, strip ? em : mask, w, h, thin, scratch);
+    ink_edges(grey, em ? em : mask, w, h, thin, scratch);
     free(em);
-    int len = INK_LEN, na = -1;
+    int len = (w > h ? w : h) > INK_FINE ? 2 * INK_LEN : INK_LEN, na = -1;
     for (int tries = 0; tries < 5; tries++, len *= 2) {                 /* the length rule; a busy room drops its shorter fragments to fit */
         memcpy(fresh, thin, n); ink_drop_short(fresh, w, h, len);
         a[0] = 0; na = flatcode_encode_key(fresh, w, h, INK_PAL, 2, a + 1, cap - 1);

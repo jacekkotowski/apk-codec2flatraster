@@ -2,6 +2,21 @@
 
 Last updated: 2026-12-17 (0.31: Puppet face picture; 0.30: triangle mesh; next: face album, `PLAN-puppet-next.md` section 2b)
 
+## Rich Sketch and light nets: the rules, set before measuring (2026-12-25)
+
+The owner relaxed the bitrate to 8, maybe 10 kbit/s (voice included) so that the person and the surroundings are recognisable again, with what is already here: Puppet, layers, following the room's movement, the morph, lips faster than pictures, few colours for the surroundings, colour diffusion from the edges. Light neural nets may be tried. This is a test; nothing goes to `main` and no APK is made before the owner chooses.
+
+Candidates: **0.50** as it is; **A** the app's own code with relaxed limits (lines and colours from the full camera frame, a face line map in the face's own upright frame sent again every 2 to 3 s as a change, finer room lines, more colour places on the face, the morph in Sketch); **B** A with nets at the sender (hair, skin and clothes apart, TEED edges, named objects first); **C** B with a small net at the player that restores a natural face from the same bytes, trained on one person.
+
+Clips: the public 640 x 480 clips of `tools/edge/get_clips.sh` and `tools/pan` as a phone held sideways (picture 480 x 360, the same number of pixels as the owner's 360 x 480, so the room is seen too), 6 pictures a second, a full picture every 10 s. The sender is the app's `PuppetEncoder`, the drawing the app's `PuppetPlayback`; the face and body models run in Python and are replayed. Voice is counted at 1.10 kbit/s (the owner's recording).
+
+- Bytes: the median over the clips at most 8.0 and 10.0 kbit/s, packets' headers and voice included.
+- Person: the distance of a face recognition net (dlib, on this computer only) between the drawn picture and the camera picture of the same moment, against the distance to the other people of the clips. Better is a smaller own distance and more pictures nearer to the right person than to any other.
+- Surroundings: of the objects a detector (EfficientDet-Lite0) finds in the camera picture, the share it finds in the drawn picture with the same name and a box overlapping by at least 0.5.
+- Truthfulness (C): eyes open or shut, mouth opening and gaze measured on the drawn picture must match the camera's. C fails if it is worse than A here, however good it looks.
+- Weight: size of the model and processor time on this computer.
+- The owner's eye decides; the numbers only sort the candidates.
+
 ## Start here
 
 - **Room lines for Sketch: measurement (2026-12-19, computer only).** The owner on the first Sketch recording (s1, 0.46, 240 x 320, lying down): "There is no detail of surrounded world, no ink lines of the ink edges and Watercolor fill type of paint. But the direction is right." The paint is the player's (0.46.1, no bytes). The lines cost bytes: today a fresh line map stops at 400 B, lines under 8 map pixels are dropped, the high threshold is twice the room's 90th percentile edge strength (40 to 160), the map is the picture at ceil(long side / 160) (120 x 160 for 240 x 320: lines in steps of 2 pixels). Variants on the five clips at 320 x 240 (the owner's pixel count), keys every 30 frames, `tools/ink/sketch_lines.sh`: map scale (long side / 160 or / 320), shortest line (8 or 5), threshold factor (2 or 1.4 times P90), byte cap (400 or 800). **Rule set before measuring:** take the variant with the most line pixels whose first key is at most 800 B and later keys at most 250 B (median over the clips), then check by eye that its extra lines are shapes of the room and not noise; Sketch's keys are rarer (10 s default) so 800 B a key is about 0.6 kbit/s at most. **Result** (medians over the clips; line length = pixels / map scale): today first key 336 B, later 67 B, length about 1860 / 1440 (first / last key); fine map alone (cap 400) only 1050 / 850, the cap drops lines; fine map, cap 800: 726 B, 153 B, 2300 / 1500; fine, shortest 5: 777 B, 161 B, 2090 / 1790; **fine, shortest 5, threshold 1.4 x P90, cap 800: 752 B, 148 B, 2210 / 1970**: most length within the limits. By eye: crisper and more of the room in two clips (a chair's stripes, a clock, a picture frame), fewer lines in the busy office, where the cap makes it drop short lines. Taken in 0.46.1; owner: "Yes I like the background detail like that".

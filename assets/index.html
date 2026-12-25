@@ -124,7 +124,8 @@ button.danger:disabled{background:var(--bg);border-color:var(--line);color:var(-
   </details>
   <details class="grp" id="g_pup"><summary><span class="gt">Puppet</span><span class="gs" id="s_pup"></span></summary>
    <div class="grid">
-    <label>Puppet picture<select id="plook"><option value="1">Sketch: ink lines and watercolour, fewest bytes</option><option value="0">Photo: the moved picture with a face picture</option></select></label>
+    <label>Puppet picture<select id="plook"><option value="1">Sketch: ink lines and watercolour</option><option value="0">Photo: the moved picture with a face picture</option></select></label>
+    <label>Sketch detail<select id="pdet"><option value="1">Rich (face lines and shading, more of the room; about 8 kbps)</option><option value="0">Fewest bytes (about 4 to 6 kbps)</option></select></label>
     <label>Puppet lines when playing<select id="plines"><option value="3">Faint trace of mouth and eyes</option><option value="1">Mouth and eyes</option><option value="2">All (face outline, nose, arms)</option><option value="0">None, only the moved picture</option></select></label>
     <label>Lip movement when playing<select id="plips"><option value="10">As recorded</option><option value="13">A little stronger</option><option value="16">Stronger</option><option value="24">Strongest</option></select></label>
     <label>Mouth between pictures<select id="pmouth"><option value="1">On (lips shut for p, b, m; camera at 25 a second)</option><option value="0">Off</option></select></label>
@@ -179,8 +180,8 @@ button.danger:disabled{background:var(--bg);border-color:var(--line);color:var(-
 // Outside the app (a desktop browser) a stand-in bridge keeps the page usable for layout checks.
 var A = window.Android || {status:function(){return '{"camera":true,"avail":"0,1"}'},list:function(){return '[]'},voiceModes:function(){return '["best","balanced","small","smallest"]'},config:function(){},newPalette:function(){},startRec:function(){},stopRec:function(){},play:function(){},stopPlay:function(){},mp4:function(){},remove:function(){},rename:function(){return true},share:function(){}};
 var $ = function(id){return document.getElementById(id)};
-var ids = ['plook','plines','plips','pmouth','pink','pturn','fps','size','colors','smooth','pal','thr','clean','round','join','view','lock','focus','fhold','fbox','ignore','still','kbps','key','skip','codec','voice','front','mic','src','rl','dn','st','rm','cp','ng','cl','tb','sens','hold'];
-var defaults = {plook:'1',plines:'3',plips:'13',pmouth:'1',pink:'1',pturn:'1',fps:'2',size:'2',colors:'8',smooth:'2',pal:'0',thr:'16',clean:'1',round:'1',join:'1',view:'1',lock:'0',focus:'0',fhold:'0',fbox:'400',ignore:'0',still:'0',kbps:'5',key:'10',skip:'0',codec:'-1',voice:'small',front:'0',
+var ids = ['plook','pdet','plines','plips','pmouth','pink','pturn','fps','size','colors','smooth','pal','thr','clean','round','join','view','lock','focus','fhold','fbox','ignore','still','kbps','key','skip','codec','voice','front','mic','src','rl','dn','st','rm','cp','ng','cl','tb','sens','hold'];
+var defaults = {plook:'1',pdet:'1',plines:'3',plips:'13',pmouth:'1',pink:'1',pturn:'1',fps:'2',size:'2',colors:'8',smooth:'2',pal:'0',thr:'16',clean:'1',round:'1',join:'1',view:'1',lock:'0',focus:'0',fhold:'0',fbox:'400',ignore:'0',still:'0',kbps:'5',key:'10',skip:'0',codec:'-1',voice:'small',front:'0',
   // Sound: Codec2 Recorder's defaults
   mic:'0',src:'6',rl:'auto',dn:'1',st:'0.18',rm:'180',cp:'3',ng:'12',cl:'6',tb:'1',sens:'5',hold:'1'};
 var rec = false, listKey = '', msgUntil = 0, renaming = null, renameText = null, confirmDel = null;
@@ -200,7 +201,7 @@ ids.forEach(function(id){ $(id).value = saved[id] != null ? saved[id] : defaults
 function push(){
   var s = {}; ids.forEach(function(id){ s[id] = $(id).value });
   try { localStorage.setItem('set', JSON.stringify(s)) } catch (e) {}
-  A.config(JSON.stringify({plook:s.plook==='1',plines:+s.plines,plips:+s.plips,pmouth:s.pmouth==='1',pink:s.pink==='1',pturn:s.pturn==='1',fps:+s.fps,size:+s.size,colors:+s.colors,smooth:+s.smooth,pal:+s.pal,thr:+s.thr,clean:+s.clean,round:+s.round,join:s.join==='1',view:s.view==='1',lock:s.lock==='1',focus:+s.focus,fhold:s.fhold==='1',fbox:+s.fbox,ignore:+s.ignore,still:+s.still,kbps:+s.kbps,key:+s.key,skip:s.skip==='1',codec:+s.codec,voice:s.voice,front:s.front==='1',
+  A.config(JSON.stringify({plook:s.plook==='1',pdet:s.pdet==='1',plines:+s.plines,plips:+s.plips,pmouth:s.pmouth==='1',pink:s.pink==='1',pturn:s.pturn==='1',fps:+s.fps,size:+s.size,colors:+s.colors,smooth:+s.smooth,pal:+s.pal,thr:+s.thr,clean:+s.clean,round:+s.round,join:s.join==='1',view:s.view==='1',lock:s.lock==='1',focus:+s.focus,fhold:s.fhold==='1',fbox:+s.fbox,ignore:+s.ignore,still:+s.still,kbps:+s.kbps,key:+s.key,skip:s.skip==='1',codec:+s.codec,voice:s.voice,front:s.front==='1',
     mic:+s.mic,src:+s.src,auto:s.rl==='auto',rl:s.rl==='auto'?12:+s.rl,dn:s.dn==='1',st:+s.st,rm:+s.rm,cp:+s.cp,ng:+s.ng,cl:+s.cl,tb:+s.tb,sens:+s.sens,hold:+s.hold}));
   $('vt').style.left = (20 - 1.8 * +s.sens) / 24 * 100 + '%';
   shape(s);
@@ -212,7 +213,7 @@ function txt(id){ var o = $(id).options[$(id).selectedIndex]; return o ? o.textC
 var FMT = {'-1':'Best video', '0':'H.264', '1':'HEVC', '2':'AV1', '3':'Exact', '6':'Puppet'};
 function shape(s){
   var phone = ['-1','0','1','2'].indexOf(s.codec) >= 0, pup = s.codec === '6';
-  row('kbps', phone); row('plines', s.plook !== '1'); row('plips', s.plook !== '1'); row('pmouth', pup); row('pink', pup); row('pturn', pup); $('h_pup').hidden = pup;
+  row('kbps', phone); row('plines', s.plook !== '1'); row('plips', s.plook !== '1'); row('pdet', pup && s.plook === '1'); row('pmouth', pup); row('pink', pup); row('pturn', pup); $('h_pup').hidden = pup;
   ['still','ignore','fhold','focus','pal','thr','newpal'].forEach(function(k){ row(k, !pup); }); $('g_face').hidden = pup;   // 0.48.5: the Faces group is empty in Puppet   // filter settings that do nothing in Puppet (0.44)
   row('fbox', !pup && s.fhold === '1'); row('st', s.dn === '1'); $('noise').hidden = s.dn !== '1';
   row('sens', s.skip === '1'); row('hold', s.skip === '1'); $('vmrow').hidden = s.skip !== '1';
@@ -220,7 +221,7 @@ function shape(s){
   $('s_rec').textContent = [FMT[s.codec], s.fps + '/s', SZ[s.size] + ' wide', phone ? s.kbps + ' kbps' : null, 'key ' + txt('key'), txt('voice').replace(/, about.*/, '').replace('DRED ', 'voice '), s.front === '1' ? 'front' : 'back'].filter(Boolean).join(' · ');
   $('s_pic').textContent = [s.colors + ' colours', 'smoothing ' + txt('smooth').toLowerCase(), 'borders ' + txt('round').toLowerCase()].join(' · ');
   $('s_face').textContent = s.fhold === '1' ? 'hold face still, ' + txt('fbox').toLowerCase() : s.focus !== '0' ? txt('focus').toLowerCase() : 'off';
-  $('s_pup').textContent = [s.plook === '1' ? 'sketch' : 'photo', s.plook === '1' ? null : 'lines ' + (s.plines === '3' ? 'faint' : txt('plines').toLowerCase()), s.plook === '1' ? null : 'lips ' + txt('plips').toLowerCase(), pup ? (s.pturn === '1' ? 'key on turns' : 'keys by time') : null, pup && s.pmouth === '1' ? 'mouth' : null, pup && s.pink === '1' ? 'room lines' : null].filter(Boolean).join(' · ');
+  $('s_pup').textContent = [s.plook === '1' ? 'sketch' + (pup ? ', ' + txt('pdet').toLowerCase() : '') : 'photo', s.plook === '1' ? null : 'lines ' + (s.plines === '3' ? 'faint' : txt('plines').toLowerCase()), s.plook === '1' ? null : 'lips ' + txt('plips').toLowerCase(), pup ? (s.pturn === '1' ? 'key on turns' : 'keys by time') : null, pup && s.pmouth === '1' ? 'mouth' : null, pup && s.pink === '1' ? 'room lines' : null].filter(Boolean).join(' · ');
   var sv = []; if (s.still !== '0') sv.push('still pictures'); if (s.ignore !== '0') sv.push('repeating movement'); if (s.skip === '1') sv.push('silence');
   $('s_save').textContent = sv.length ? 'skip ' + sv.join(', ') : 'record everything';
   $('s_snd').textContent = [txt('src'), s.rl === 'auto' ? 'level auto' : 'level ' + txt('rl'), s.dn === '1' ? 'denoise' : 'no denoise'].join(' · ');
@@ -265,7 +266,7 @@ function tick(){
   $('recb').className = rec ? 'on' : ''; $('recb').textContent = rec ? 'STOP' : 'REC';
   $('recb').setAttribute('aria-label', rec ? 'Stop recording' : 'Record');
   $('recb').disabled = !rec && !s.camera;
-  ['plook','size','colors','kbps','key','skip','lock','codec','voice','front','fps','mic','src','dn','st','rm','cp','ng','cl','tb','fhold','fbox'].forEach(function(id){ $(id).disabled = rec });
+  ['plook','pdet','size','colors','kbps','key','skip','lock','codec','voice','front','fps','mic','src','dn','st','rm','cp','ng','cl','tb','fhold','fbox'].forEach(function(id){ $(id).disabled = rec });
   $('samp').disabled = !!s.sampling; $('samp').textContent = s.sampling ? 'Sampling...' : 'Sample noise'; $('nclr').hidden = !s.hasNoise || !!s.sampling;
   $('nst').textContent = s.sampling ? 'Stay silent for 2 s' : s.hasNoise ? 'Sample saved, adapting' : 'Auto, adapting';
   $('vm').style.width = (rec ? Math.round(100 * (s.vad || 0)) : 0) + '%';

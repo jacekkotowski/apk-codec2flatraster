@@ -487,6 +487,7 @@ public class PuppetTest {
                     check(nf >= 10 && fe.length <= 24 && lidY > browY && lidY < eyeY && fd[3 * lid] > fd[3 * lid + 2] + 40,
                           String.format(java.util.Locale.ROOT, "diffusion colours (0.48.1): %d face sites in %d B; the upper lid (y %d, brow %d, lid %d) keeps its shade (red %.0f, blue %.0f)", nf, fe.length, lidY, browY, eyeY, fd[3 * lid], fd[3 * lid + 2]));
                 }
+                richTests();
                 int edge = 255; for (double xx = 44; xx <= 56; xx += 0.25) edge = Math.min(edge, luma(at.apply(xx, 75.0)));
                 int room = at.apply(5.0, 5.0);
                 check(edge < 120 && (room & 255) > (room >> 16 & 255), "sketch: the outline is inked (" + edge + ") and the room keeps its own colour (blue " + (room & 255) + " over red " + (room >> 16 & 255) + ")");
@@ -806,6 +807,45 @@ public class PuppetTest {
             check(left[0] > 20 && left[1] < left[0] / 4, "strip keys (0.49): lines of what the key before shows stay as they were (" + left[0] + " line cells of a picture frame gone from the camera's view), a whole key drops them (" + left[1] + ")");
         }
         PuppetPlayback.sketch = false; Flat.destroy(flat);
+    }
+
+    /** A camera frame (fw x fh rgba, sc camera pixels a picture pixel) with a shaded head, brows, eyes and lips where the points f are. */
+    static byte[] drawnFace(int fw, int fh, double sc, float[] f) {
+        byte[] o = new byte[fw * fh * 4]; double cx = f[36], cy = f[37];
+        for (int y = 0; y < fh; y++) for (int x = 0; x < fw; x++) {
+            double px = (x + 0.5) / sc - 0.5, py = (y + 0.5) / sc - 0.5, ex = (px - cx) / 22, ey = (py - cy + 2) / 33; int c = 0xff8090a0;
+            if (ex * ex + ey * ey < 1) { int l = (int) (215 - 40 * ex); c = 0xff000000 | l << 16 | l * 3 / 4 << 8 | l * 6 / 10; }
+            for (int b = 8; b < 12; b += 2) if (px > f[2 * b] - 1 && px < f[2 * b + 2] + 1 && Math.abs(py - (f[2 * b + 1] + f[2 * b + 3]) / 2) < 1.2) c = 0xff302018;
+            for (int e = 0; e < 2; e++) { double mx = (f[4 * e] + f[4 * e + 2]) / 2, my = (f[4 * e + 1] + f[4 * e + 3]) / 2, u = (px - mx) / 4, v = (py - my) / 2; if (u * u + v * v < 1) c = Math.abs(px - mx) < 1.5 ? 0xff204060 : 0xfff0f0f0; }
+            double u = (px - f[32]) / 8, v = (py - (f[31] + f[33]) / 2) / 4; if (u * u + v * v < 1) c = 0xffa04040;
+            int i = 4 * (y * fw + x); o[i] = (byte) (c >> 16); o[i + 1] = (byte) (c >> 8); o[i + 2] = (byte) c; o[i + 3] = (byte) 255;
+        }
+        return o;
+    }
+
+    /** Sketch detail Rich: the face's own lines and colours (FINE packets) and the morph. */
+    static void richTests() {
+        int w = 160, h = 120, fw = 640, fh = 480; float[] f0 = realFace(80, 60), f1 = realFace(92, 66); int[] key = new int[w * h]; java.util.Arrays.fill(key, 0xffb09080);
+        FaceLines.Writer wr = new FaceLines.Writer(); FaceLines.Reader rd = new FaceLines.Reader();
+        byte[] p0 = wr.encode(drawnFace(fw, fh, 4, f0), fw, fh, f0, f0, key, w, h); int ink0 = wr.inkBytes, col0 = wr.colourBytes; FaceLines.Pic a = rd.decode(p0, f0, f0, key, w, h);
+        byte[] p1 = wr.encode(drawnFace(fw, fh, 4, f1), fw, fh, f1, f0, key, w, h); int ink1 = wr.inkBytes - ink0, col1 = wr.colourBytes - col0; FaceLines.Pic b = rd.decode(p1, f1, f0, key, w, h);
+        check(a != null && b != null, "face lines: a first packet and a change read back"); if (a == null || b == null) return;
+        int ink = 0; for (byte v : a.line) if ((v & 255) > 60) ink++;
+        float[] c = FacePicture.mapPoints(f0, a.m); int mx = Math.round(c[32]), my = Math.round((c[31] + c[33]) / 2), chk = Math.round(c[36]) + 14; int lip = a.wash[my * a.cw + mx], skin = a.wash[(int) c[37] * a.cw + chk];
+        check(ink > 60 && (lip >> 8 & 255) + 25 < (skin >> 8 & 255), "face lines: lines (" + ink + " canvas pixels) and the lips' own colour (green " + (lip >> 8 & 255) + ", cheek " + (skin >> 8 & 255) + ") arrive");
+        check(wr.change && ink1 * 3 < ink0, "face lines: a head moved by 12 pixels sends almost no new lines (" + ink1 + " B, first map " + ink0 + " B; colours " + col1 + " and " + col0 + " B)");
+        check(new FaceLines.Reader().decode(p1, f1, f0, key, w, h) == null, "face lines: a change without the packet before it is refused, not drawn wrong");
+        int bad = 0; Random r = new Random(5); for (int t = 0; t < 300; t++) { byte[] d = p0.clone(); for (int k = 0; k < 3; k++) d[r.nextInt(d.length)] = (byte) r.nextInt(256); try { FaceLines.Reader q = new FaceLines.Reader(); q.decode(d, f0, f0, key, w, h); q.close(); } catch (RuntimeException ex) { bad++; } }
+        check(bad == 0, "face lines: 300 damaged packets are refused or drawn, none breaks the player (" + bad + " did)");
+        int[] kp = new int[w * h]; byte[] pm = new byte[w * h];                  // head and shoulders
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { double ex = (x - 80) / 24.0, ey = (y - 58) / 35.0; boolean in = ex * ex + ey * ey < 1 || y > 96 && Math.abs(x - 80) < 45; pm[y * w + x] = (byte) (in ? 1 : 0); kp[y * w + x] = !in ? 0xff5070b0 : y > 96 ? 0xff306030 : 0xffd8a888; }
+        Sketch.Key k = Sketch.key(kp, pm, w, h, f0, null, 0, 0, null, null, true); float S = Sketch.scale(w, h); int W = Sketch.outW(w, h);
+        float[] body = new float[16]; body[0] = 45; body[1] = 105; body[2] = 115; body[3] = 105; Sketch.Morph m = new Sketch.Morph(); m.refBody = body; m.body = body; m.gaze = new float[]{0, 0}; m.fine = a;
+        float[] up = f0.clone(); for (int i = 8; i < 12; i++) up[2 * i + 1] -= 4;
+        int[] A = Sketch.frame(k, f0, null, null, null, 256, m, null, w, h), B = Sketch.frame(k, up, null, null, null, 256, m, null, w, h); int brow = 0, low = 0;
+        for (int i = 0; i < A.length; i++) { int y = (int) (i / W / S), x = (int) (i % W / S), d = Math.abs(luma(A[i]) - luma(B[i])); if (y > 96) low = Math.max(low, d); else if (y > 38 && y < 52 && x > 62 && x < 98 && d > 25) brow++; }
+        check(brow > 60 && low == 0, "morph: a raised brow changes the brows (" + brow + " pixels) and leaves the shoulders as they were (largest change " + low + ")");
+        rd.close();
     }
 
     /** A smooth grey texture defined everywhere (blobs of a fixed random grid, bilinear), for the camera turn tests. */

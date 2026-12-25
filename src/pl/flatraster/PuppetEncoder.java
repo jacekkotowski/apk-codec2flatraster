@@ -10,7 +10,13 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     /** Coordinates are integer units of width / UNITS across the picture, in both directions. */
     static final int UNITS = PuppetDraw.UNITS;
     private final Exact ex;
-    private final Points points = new Points(PuppetDraw.SIZES);
+    /** Sketch detail (the setting): Rich sends lines and colours from the camera's full frame, the face's own lines (FaceLines) and the pupils;
+     *  off is "Fewest bytes", the stream of 0.50. Read when a recording starts (rich). */
+    static volatile boolean richDetail = true;
+    final boolean rich = richDetail && sketch;
+    private final Points points = new Points(rich ? PuppetDraw.SIZES_RICH : PuppetDraw.SIZES);
+    private final FaceLines.Writer fine = new FaceLines.Writer();
+    private int[] keyPx; private float[] keyRef; private long lastFineMs = -1; private int fineCount, fineBytes;   // the key as the player has it, and its face points
     private final Landmarks marks;
     private final PictureEncoder.Sink sink;
     private final long flat, keyMs;
@@ -50,7 +56,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     private volatile String keyNote = "no key picture yet", pointsNote = "no frame yet", faceNote = "no face picture yet";
 
     PuppetEncoder(Context ctx, long flat, int w, int h, int keySeconds, PictureEncoder.Sink sink) {
-        this.flat = flat; this.w = w; this.h = h; this.sink = sink; this.keyMs = Math.max(1, keySeconds) * 1000L; ink = new Ink(w, h);
+        this.flat = flat; this.w = w; this.h = h; this.sink = sink; this.keyMs = Math.max(1, keySeconds) * 1000L; ink = new Ink(w, h, rich);
         ex = new Exact(w, h);
         try { marks = new Landmarks(ctx); } catch (RuntimeException | UnsatisfiedLinkError | NoClassDefFoundError e) {
             ex.close(); points.close();
@@ -59,7 +65,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     }
 
     @Override public int codec() { return FrvWriter.PUPPET; }
-    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + (inkKeys > 0 ? "lines with " + inkKeys + " keys (" + inkChanges + " as changes), " + inkBytes + " B, " : "") + (edgeBytes > 0 ? "colours beside the lines " + edgeBytes + " B, " : "") + faceNote + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, " + panKeyCount + " for a pan (" + stripKeyCount + " as strips" + (stripRefused > 0 ? ", " + stripRefused + " whole: the room did not fit" : "") + "), " + faceKeyCount + " for a face seen again, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
+    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + (inkKeys > 0 ? "lines with " + inkKeys + " keys (" + inkChanges + " as changes), " + inkBytes + " B, " : "") + (edgeBytes > 0 ? "colours beside the lines " + edgeBytes + " B, " : "") + faceNote + (fineCount > 0 ? ", face lines " + fineCount + " times, " + fineBytes + " B (lines " + fine.inkBytes + ", colours " + fine.colourBytes + ")" : "") + ", " + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, " + panKeyCount + " for a pan (" + stripKeyCount + " as strips" + (stripRefused > 0 ? ", " + stripRefused + " whole: the room did not fit" : "") + "), " + faceKeyCount + " for a face seen again, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
             + (detectN > 0 ? ", points take " + detectSum / detectN + " ms (longest " + detectMax + "), longest gap " + maxGapMs + " ms" : "")
             + (mouthTrack ? ", mouth: " + mouthGiven + " frames, " + mouthFaces + " with a face" + (mouthCount > 0 ? " (" + mouthSum / mouthCount + " ms each, " + mouthSkipped + " left out while busy)" : "") + ", " + mouthSent + " sent, " + mouthBytes + " B"
                + (useShared ? ", using the pictures' face model" + (marks.mouthErr != null ? " (its own failed: " + marks.mouthErr + ")" : " (its own found no face)") : "") + (mouthNote != null ? ", " + mouthNote : "") : "")
@@ -75,7 +81,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         faceBack = lastKeyMs >= 0 && keyFace == null && last.face != null && timeMs - lastKeyMs >= FACE_GAP_MS;   // last: the frame before this one
         boolean keyDue = forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue || panDue || faceBack;      // the person mask is only needed for a key picture
         long d0 = System.nanoTime();
-        try { last = marks.detect(img, rotation, mirror, timeMs, keyDue); pointsNote = "points ok"; }
+        try { last = marks.detect(img, rotation, mirror, timeMs, keyDue, rich && (keyDue || lastFineMs < 0 || timeMs - lastFineMs >= FaceLines.everyMs)); pointsNote = "points ok"; }
         catch (Throwable e) { last = new Landmarks.Result(); pointsNote = "POINTS FAILED: " + e; }   // a frame the models fail on counts as "nobody found", and the status line says why
         if (last.face != null) { recentFace = last.face; recentFaceMs = timeMs; }
         long ms = (System.nanoTime() - d0) / 1_000_000; detectSum += ms; detectN++; detectMax = Math.max(detectMax, ms);
@@ -163,7 +169,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
             } else if (last.mask != null) {
                 pm = pictureMask(last); byte[] lev = pm;
                 if (last.face != null) {                                   // the face picture first (0.45): what it covers is not sent twice
-                    int[] fu = new int[PuppetDraw.SIZES[0] * 2]; put(fu, 0, last.face); points.round(new int[]{1, 0, 0}, fu);
+                    int[] fu = new int[PuppetDraw.SIZES[0] * 2]; put(fu, 0, last.face); points.round(rich ? new int[]{1, 0, 0, 0} : new int[]{1, 0, 0}, fu);
                     FacePicture.Built fb = FacePicture.build(last.rgba, last.ow, last.oh, PuppetDraw.unitsToPixels(fu, 0, PuppetDraw.FACE, true, w), w, h, FacePicture.SHAPE, pm);
                     if (fb != null) {
                         facePacket = fb.packet; lev = pm.clone(); boolean[] cv = FacePicture.covers(fb, w, h);
@@ -182,22 +188,27 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
             if (mk != null) { sink.video(FrvWriter.MASK, timeMs, mk); keyBytes += mk.length; } lastKeyMs = timeMs; forceKey = false; faceDue = true;
             ink.person = sketch;
             byte[] im = pm != null ? pm : sketch ? new byte[w * h] : null;     // Sketch with no person found: the room's lines alone (0.48.4: a room-only picture had none)
-            byte[] ik = inkLines && im != null ? ink.encode(last.rgba, last.ow, last.oh, im, backgroundMove(), last.gw) : ink.encode(null, 0, 0, null, null, 0);
+            if (rich && im != null) im = withoutFace(im);
+            byte[] ik = inkLines && im != null ? ink.encode(lineRgba(), lineW(), lineH(), im, backgroundMove(), last.gw) : ink.encode(null, 0, 0, null, null, 0);
             if (ik != null) { sink.video(FrvWriter.INK, timeMs, ik); inkBytes += ik.length; inkKeys++; if (ik[0] == 1) inkChanges++; }
             byte[] eb = sketch && ik != null ? edgePacket(c.data, null) : null;
             if (eb != null) { sink.video(FrvWriter.EDGE, timeMs, eb); edgeBytes += eb.length; }
             keyNote += inkLines ? (ik != null ? ", lines " + ik.length + " B (" + (ik[0] == 1 ? "change" : "fresh") + ")" : ", no lines") : "";
             if (eb != null) keyNote += ", colours " + eb.length + " B";
+            keyPx = null; keyRef = null; lastFineMs = -1;
+            if (rich) { if (keyDec == null) keyDec = new Exact(w, h); int[] kp = new int[w * h]; if (keyDec.decode(FrvWriter.KEY, c.data, kp)) keyPx = kp; }
             points.reset();
             keyGrey = last.grey; keyGw = last.gw; keyGh = last.gh; keyBox = personBox(last, last.gw, last.gh); keyFace = last.face;
         }
-        int[] present = {last.face != null ? 1 : 0, last.body != null ? 1 : 0, 1};
-        int[] units = new int[PuppetDraw.SIZES[0] * 2 + PuppetDraw.SIZES[1] * 2 + PuppetDraw.SIZES[2] * 2];
+        int[] present = rich ? new int[]{last.face != null ? 1 : 0, last.body != null ? 1 : 0, 1, last.gaze != null ? 1 : 0} : new int[]{last.face != null ? 1 : 0, last.body != null ? 1 : 0, 1};
+        int[] units = new int[PuppetDraw.SIZES[0] * 2 + PuppetDraw.SIZES[1] * 2 + PuppetDraw.SIZES[2] * 2 + 2];
         int u = 0;
         u = put(units, u, last.face);
         u = put(units, u, last.body);
         float[] mv = backgroundMove(); lastMove = mv;
-        PuppetDraw.camToUnits(mv, Math.max(1, last.gw), units, u); u += 4;   // how the background moved (shift, turn, zoom) since the key picture
+        PuppetDraw.camToUnits(mv, Math.max(1, last.gw), units, u); u += 4;
+        if (rich && last.gaze != null) for (int i = 0; i < 2; i++) units[u++] = 512 + Math.max(-FaceLines.GAZE_STEPS, Math.min(FaceLines.GAZE_STEPS, Math.round(last.gaze[i] * FaceLines.GAZE_STEPS)));
+         // how the background moved (shift, turn, zoom) since the key picture
         int[] cu = units.length == 0 ? new int[2] : java.util.Arrays.copyOf(units, Math.max(2, u));
         byte[] b = points.encode(present, cu);                                // cu comes back as the player will decode it (coarse steps, 0.48.3)
         System.arraycopy(cu, 0, units, 0, Math.min(u, cu.length));
@@ -205,6 +216,15 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         sink.video(FrvWriter.POINTS, timeMs, b);
         pointsBytes += b.length; pictures++;
         float[] fp = last.face != null ? PuppetDraw.unitsToPixels(units, 0, PuppetDraw.FACE, true, w) : null;   // placed by the points just sent, as the player will decode them
+        if (rich && fp != null && keyPx != null) {                              // the face's own lines and colours: with the key, then every everyMs, not in a blink
+            if (keyRef == null) keyRef = fp;
+            float open = Sketch.eyeOpen(fp); eyeUsual = Math.max(open, eyeUsual * 0.99f);
+            boolean due = lastFineMs < 0 || timeMs - lastFineMs >= FaceLines.everyMs, blink = lastFineMs >= 0 && open < 0.75f * eyeUsual && timeMs - lastFineMs < FaceLines.everyMs + 1000;
+            if (due && !blink && last.full != null) {
+                byte[] f = fine.encode(last.full, last.fw, last.fh, fp, keyRef, keyPx, w, h);
+                if (f != null) { sink.video(FrvWriter.FINE, timeMs, f); fineBytes += f.length; fineCount++; lastFineMs = timeMs; }
+            }
+        }
         float picR = MouthTrack.ratio(fp);
         if (timeMs != lastKeyMs) {                                            // the mouth since the picture before (a key starts afresh: the player does not look across it)
             byte[] mt;
@@ -229,16 +249,36 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         byte[] map = ink.map(); if (map == null || last.rgba == null) return null;
         if (keyDec == null) keyDec = new Exact(w, h);
         int[] kp = new int[w * h]; if (!keyDec.decode(FrvWriter.KEY, keyData, kp)) return null;
-        final byte[] rgba = last.rgba; final int ow = last.ow, oh = last.oh, r = Math.max(1, ow / w);
+        final byte[] rgba = lineRgba(); final int ow = lineW(), oh = lineH(), r = Math.max(1, ow / w);
         float[] face = null;                                                  // the key's face points as the player will decode them
-        if (last.face != null) { int[] fu = new int[PuppetDraw.SIZES[0] * 2]; put(fu, 0, last.face); points.round(new int[]{1, 0, 0}, fu); face = PuppetDraw.unitsToPixels(fu, 0, PuppetDraw.FACE, true, w); }
-        int[] fs = keep != null ? new int[0] : EdgeColours.faceSites(face, w, h);
-        int[] st = EdgeColours.sites(map, ink.mw, ink.mh, ink.s); if (keep != null) st = EdgeColours.only(st, keep, w);
+        if (last.face != null) { int[] fu = new int[PuppetDraw.SIZES[0] * 2]; put(fu, 0, last.face); points.round(rich ? new int[]{1, 0, 0, 0} : new int[]{1, 0, 0}, fu); face = PuppetDraw.unitsToPixels(fu, 0, PuppetDraw.FACE, true, w); }
+        int[] fs = keep != null || rich ? new int[0] : EdgeColours.faceSites(face, w, h);
+        int[] st = EdgeColours.sites(map, ink.mw, ink.mh, ink.s, EdgeColours.stepFor(rich), EdgeColours.offFor(rich)); if (keep != null) st = EdgeColours.only(st, keep, w);
         return EdgeColours.encode(EdgeColours.join(st, fs), fs.length / 2, (x, y) -> {
             int cx = (int) ((x + 0.5) * ow / w), cy = (int) ((y + 0.5) * oh / h); long sr = 0, sg = 0, sb = 0; int n = 0;
             for (int yy = Math.max(0, cy - r); yy <= Math.min(oh - 1, cy + r); yy++) for (int xx = Math.max(0, cx - r); xx <= Math.min(ow - 1, cx + r); xx++) { int o = 4 * (yy * ow + xx); sr += rgba[o] & 255; sg += rgba[o + 1] & 255; sb += rgba[o + 2] & 255; n++; }
             return 0xff000000 | (int) (sr / n) << 16 | (int) (sg / n) << 8 | (int) (sb / n);
         }, kp, w);
+    }
+
+    private float eyeUsual;
+    /** What lines and colours are traced from: the full frame (Rich), or the models' small one. */
+    private boolean hasFull() { return rich && last.full != null; }
+    private byte[] lineRgba() { return hasFull() ? last.full : last.rgba; }
+    private int lineW() { return hasFull() ? last.fw : last.ow; }
+    private int lineH() { return hasFull() ? last.fh : last.oh; }
+
+    /** The person mask with the face's own part marked 4: its lines come in the FINE packet. */
+    private byte[] withoutFace(byte[] m) {
+        if (last.face == null) return m;
+        int[] fu = new int[PuppetDraw.SIZES[0] * 2]; put(fu, 0, last.face); points.round(new int[]{1, 0, 0, 0}, fu);
+        float[] f = PuppetDraw.unitsToPixels(fu, 0, PuppetDraw.FACE, true, w); int sh = 64 + FaceLines.ED_MAX; double[] t = FacePicture.toCanvas(f, sh); if (t == null) return m;
+        int cw = FacePicture.cw(sh), ch = FacePicture.ch(sh); boolean[] in = FaceLines.head(FacePicture.mapPoints(f, t), cw, ch, FaceLines.ED_MAX); byte[] o = m.clone();
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            int u = (int) Math.round(t[0] * x + t[1] * y + t[2]), v = (int) Math.round(t[3] * x + t[4] * y + t[5]);
+            if (u >= 0 && v >= 0 && u < cw && v < ch && in[v * cw + u] && o[y * w + x] != 0) o[y * w + x] = 4;
+        }
+        return o;
     }
 
     /** A strip key (0.49, Sketch, PuppetDraw "strip keys"): only what the key before does not show. The person stays the key before's (keyFace
@@ -254,7 +294,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         if (c == null) return false;
         sink.video(FrvWriter.STRIP, timeMs, sp); sink.video(FrvWriter.KEY, timeMs, c.data); keyBytes += c.data.length + sp.length;
         ink.person = true;
-        byte[] ik = ink.encode(last.rgba, last.ow, last.oh, new byte[w * h], mv, last.gw, cov);
+        byte[] ik = ink.encode(lineRgba(), lineW(), lineH(), new byte[w * h], mv, last.gw, cov);
         if (ik != null) { sink.video(FrvWriter.INK, timeMs, ik); inkBytes += ik.length; inkKeys++; if (ik[0] == 1) inkChanges++; }
         byte[] eb = ik != null ? edgePacket(c.data, cov) : null;
         if (eb != null) { sink.video(FrvWriter.EDGE, timeMs, eb); edgeBytes += eb.length; }

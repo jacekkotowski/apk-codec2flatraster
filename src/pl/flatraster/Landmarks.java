@@ -31,7 +31,7 @@ final class Landmarks implements java.io.Closeable {
     private byte[] rgba = new byte[0];
 
     /** Points of one frame in picture fractions (x, y in 0..1): face = 60 floats, body = 16 floats; null when not found. */
-    static final class Result { float[] face, body; byte[] mask; int mw, mh; /* person mask at the size given to the models: 1 = person */ String maskNote = "pose model gave no mask"; byte[] grey; int gw, gh; /* 80 wide grey picture of the frame (the background shift) */ byte[] rgba; int ow, oh; /* the frame as the models saw it (face picture and album); valid until the next detect */ }
+    static final class Result { float[] face, body, gaze; byte[] full; int fw, fh; /* Rich: the pupils (FaceLines.gaze), and the camera frame at up to FULL pixels, for lines and colours */ byte[] mask; int mw, mh; /* person mask at the size given to the models: 1 = person */ String maskNote = "pose model gave no mask"; byte[] grey; int gw, gh; /* 80 wide grey picture of the frame (the background shift) */ byte[] rgba; int ow, oh; /* the frame as the models saw it (face picture and album); valid until the next detect */ }
 
     Landmarks(Context ctx) {
         this.ctx = ctx;
@@ -43,7 +43,9 @@ final class Landmarks implements java.io.Closeable {
                 .setRunningMode(RunningMode.VIDEO).setNumPoses(1).build());
     }
 
-    Result detect(Image img, int rotation, boolean mirror, long timeMs, boolean wantMask) {
+    static final int FULL = 640; private byte[] full = new byte[0];
+    /** wantFull: the full frame too (a key picture or a face refresh). */
+    Result detect(Image img, int rotation, boolean mirror, long timeMs, boolean wantMask, boolean wantFull) {
         int sw = img.getWidth(), sh = img.getHeight();
         boolean turned = rotation % 180 != 0;
         int pw = turned ? sh : sw, ph = turned ? sw : sh;
@@ -62,6 +64,16 @@ final class Landmarks implements java.io.Closeable {
             List<NormalizedLandmark> l = fr.faceLandmarks().get(0);
             r.face = new float[FACE_IDX.length * 2];
             for (int i = 0; i < FACE_IDX.length; i++) { r.face[2 * i] = l.get(FACE_IDX[i]).x(); r.face[2 * i + 1] = l.get(FACE_IDX[i]).y(); }
+        }
+        if (r.face != null && fr.faceLandmarks().get(0).size() >= 478) {          // the irises' centres, 468 and 473 (each by the eye it lies in)
+            List<NormalizedLandmark> l = fr.faceLandmarks().get(0); float[] c = new float[8]; float k = (float) oh / ow;
+            for (int i = 0; i < 4; i++) { c[2 * i] = r.face[2 * i]; c[2 * i + 1] = r.face[2 * i + 1] * k; }
+            r.gaze = FaceLines.gaze(c, new float[]{l.get(468).x(), l.get(468).y() * k, l.get(473).x(), l.get(473).y() * k});
+        }
+        if (wantFull) {
+            float q = Math.min(1f, (float) FULL / Math.max(pw, ph)); r.fw = Math.round(pw * q); r.fh = Math.round(ph * q);
+            if (full.length != r.fw * r.fh * 4) full = new byte[r.fw * r.fh * 4];
+            toRgba(img.getPlanes(), sw, sh, rotation, mirror, r.fw, r.fh, full); r.full = full;
         }
         PoseLandmarkerResult pr = pose.detectForVideo(mp, ts);
         if (!pr.landmarks().isEmpty()) {

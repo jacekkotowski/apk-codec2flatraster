@@ -8,12 +8,18 @@ package pl.flatraster;
  *    the range-coded corrections, sites in order, Y then Cb then Cr; a site on a line or outside the picture is skipped by both sides. */
 final class EdgeColours {
     static int step = 10;   // PLAN.md "Diffusion colours: measurement": median 511 B a fresh key at 320 x 240 (6: 976, 8: 673)
+    /** Rich's line map is twice as fine: the same density on a coarse room would cost four times as much. */
+    static int stepRich = 14;
+    static int stepFor(boolean rich) { return rich ? stepRich : step; }
+    static int offFor(boolean rich) { return rich ? 4 : R; }
     static final int R = 2, QY = 8, QC = 12, LIM = 15;
 
     /** The sites of a line map (mw x mh, 1 = line, s picture pixels a map pixel) in picture pixels: x, y per site, two sites (one per side) per
      *  cell with a line; -1, -1 where a site falls on a line or outside. */
-    static int[] sites(byte[] map, int mw, int mh, int s) {
-        int st = step; int[] o = new int[16]; int n = 0;
+    static int[] sites(byte[] map, int mw, int mh, int s) { return sites(map, mw, mh, s, step, R); }
+    /** st: the cell; off: how far beside the line, map pixels (a fine map needs more: at 2 the edge's own slope is still there). */
+    static int[] sites(byte[] map, int mw, int mh, int s, int st, int off) {
+        int[] o = new int[16]; int n = 0;
         for (int cy = 0; cy < mh; cy += st) for (int cx = 0; cx < mw; cx += st) {
             double mx = cx + (st - 1) / 2.0, my = cy + (st - 1) / 2.0, bd = 1e9; int bx = -1, by = -1;
             for (int y = cy; y < Math.min(mh, cy + st); y++) for (int x = cx; x < Math.min(mw, cx + st); x++)
@@ -28,7 +34,7 @@ final class EdgeColours {
             if (nx < -1e-9 || (Math.abs(nx) <= 1e-9 && ny < 0)) { nx = -nx; ny = -ny; }
             if (n + 4 > o.length) o = java.util.Arrays.copyOf(o, o.length * 2);
             for (int side = 1; side >= -1; side -= 2) {
-                int x = (int) Math.round(bx + side * R * nx), y = (int) Math.round(by + side * R * ny);
+                int x = (int) Math.round(bx + side * off * nx), y = (int) Math.round(by + side * off * ny);
                 boolean ok = x >= 0 && y >= 0 && x < mw && y < mh && map[y * mw + x] == 0;
                 o[n++] = ok ? x * s + s / 2 : -1; o[n++] = ok ? y * s + s / 2 : -1;
             }

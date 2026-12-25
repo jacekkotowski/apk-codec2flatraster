@@ -8,6 +8,7 @@ final class PuppetDraw {
     static final int FACE = 30, BODY = 8, CAM = 2, UNITS = 320, CAM_ZERO = 512;   // UNITS: integer coordinate units across the picture width (PuppetEncoder)
     /** BlazePose points kept for the body: shoulders 11, 12, elbows 13, 14, wrists 15, 16, hips 23, 24 (in this order, local numbers 0 to 7). */
     static final int[] BODY_IDX = {11, 12, 13, 14, 15, 16, 23, 24};
+    static final int[] SIZES_RICH = {FACE, BODY, CAM, 1};   // Sketch detail Rich: and where the pupils are (FaceLines.gaze; 512 + GAZE_STEPS an eye width)
     static final int[] SIZES = {FACE, BODY, CAM};   // the third object is two points: the background's movement since the key picture (shift; turn and zoom, 0.36), see camToUnits
     /** Face subset order: 0,1 left eye corners, 2,3 right eye corners, 4,5 left lids (upper, lower), 6,7 right lids, 8,9 left brow, 10,11 right brow,
      *  12,13 mouth corners, 14,15 inner lips (upper, lower), 16,17 outer lips (upper, lower), 18 nose tip, 19 chin, 20,21 face sides,
@@ -86,7 +87,11 @@ final class PuppetDraw {
     }
 
     /** The movement field of warp: for each pixel of the present picture, where in the key picture (x + dx, y + dy) its colour comes from. Null when there is nothing to move by. */
-    static float[][] field(int w, int h, float[] refFace, float[] refBody, float[] curFace, float[] curBody) {
+    static float[][] field(int w, int h, float[] refFace, float[] refBody, float[] curFace, float[] curBody) { return field(w, h, refFace, refBody, curFace, curBody, MAXMOVE); }
+    /** limit: the longest movement, part of the width (Sketch lets the head go anywhere: its keys do not wait for a warp). */
+    static float[][] field(int w, int h, float[] refFace, float[] refBody, float[] curFace, float[] curBody, float limit) { return field(w, h, refFace, refBody, curFace, curBody, limit, true); }
+    /** fade: the movement dies away from the points (a picture of one layer); false: it goes on as at the nearest point (the person's own layer). */
+    static float[][] field(int w, int h, float[] refFace, float[] refBody, float[] curFace, float[] curBody, float limit, boolean fade) {
         java.util.ArrayList<float[]> cur = new java.util.ArrayList<>(), ref = new java.util.ArrayList<>();
         addPairs(cur, ref, curFace, refFace); addPairs(cur, ref, curBody, refBody);
         headAnchors(cur, ref, refFace, curFace);
@@ -119,7 +124,7 @@ final class PuppetDraw {
         for (int t = 0; t < tri.length; t += 3) for (int k = 0; k < 3; k++) count.merge(edgeKey(tri[t + k], tri[t + (k + 1) % 3]), 1, Integer::sum);
         java.util.ArrayList<int[]> rim = new java.util.ArrayList<>();
         for (java.util.Map.Entry<Long, Integer> e : count.entrySet()) if (e.getValue() == 1) rim.add(new int[]{(int) (e.getKey() >> 32), (int) (long) e.getKey()});
-        float r1 = R1 * w, r2 = R2 * w, maxMove = MAXMOVE * w;
+        float r1 = R1 * w, r2 = R2 * w, maxMove = limit * w;
         int gw = (w + GRID - 1) / GRID + 1, gh = (h + GRID - 1) / GRID + 1;   // the fade, and the movement outside the triangles, on a coarse grid (both change slowly)
         float[] gwt = new float[gw * gh], gdx = new float[gw * gh], gdy = new float[gw * gh];
         for (int gy = 0; gy < gh; gy++) for (int gx = 0; gx < gw; gx++) {
@@ -137,7 +142,7 @@ final class PuppetDraw {
             double near = Double.MAX_VALUE;
             for (int j = 0; j < n; j++) { double ex = cx[j] - x, ey = cy[j] - y; near = Math.min(near, ex * ex + ey * ey); }
             near = Math.sqrt(near);
-            double wgt = near <= r1 ? 1 : near >= r2 ? 0 : (r2 - near) / (r2 - r1);
+            double wgt = !fade || near <= r1 ? 1 : near >= r2 ? 0 : (r2 - near) / (r2 - r1);
             gwt[g] = (float) wgt; gdx[g] = (float) (bx * wgt); gdy[g] = (float) (by * wgt);
         }
         double maxLen = 0;

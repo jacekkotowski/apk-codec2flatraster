@@ -23,15 +23,17 @@ final class Sketch {
     static Key key(int[] px, byte[] mask, int w, int h, float[] ref, byte[] ink, int inkMw, int inkS) { return key(px, mask, w, h, ref, ink, inkMw, inkS, null, null); }
 
     /** As key, with diffusion colours (0.48): sites from EdgeColours.sites (picture pixels), sc their colours (EdgeColours.decode), or nulls. */
-    static Key key(int[] px, byte[] mask, int w, int h, float[] ref, byte[] ink, int inkMw, int inkS, int[] sites, int[] sc) {
+    static Key key(int[] px, byte[] mask, int w, int h, float[] ref, byte[] ink, int inkMw, int inkS, int[] sites, int[] sc) { return key(px, mask, w, h, ref, ink, inkMw, inkS, sites, sc, false); }
+    /** rich: Sketch detail Rich's paint (stronger, its colours solved softly). */
+    static Key key(int[] px, byte[] mask, int w, int h, float[] ref, byte[] ink, int inkMw, int inkS, int[] sites, int[] sc, boolean rich) {
         Key k = new Key(); k.ref = ref;
         float[] lw = ink != null ? lineWeight(ink, inkMw, inkS, w, h) : null;     // the room's object edges: the colour stops there
-        k.room = wash(px, mask, false, w, h, lw, sites, sc);
+        k.room = wash(px, mask, false, w, h, lw, sites, sc, rich);
         if (lw != null) inkLines(k.room, w, h, lw, mask);
         if (mask != null) {
             if (lw != null) k.pink = personInk(lw, mask, ref, w, h);
             float[] pb = null; if (k.pink != null) { pb = new float[w * h]; for (int i = 0; i < pb.length; i++) pb[i] = (k.pink[i] & 255) / 255f; }
-            k.person = wash(px, mask, true, w, h, pb, sites, sc);                          // the person's colour stops at its own lines too
+            k.person = wash(px, mask, true, w, h, pb, sites, sc, rich);                          // the person's colour stops at its own lines too
             float[] f = new float[w * h]; for (int i = 0; i < f.length; i++) f[i] = mask[i] != 0 ? 1 : 0;
             box(f, w, h, 1, Math.max(1, w / 120));
             k.alpha = new byte[w * h]; k.line = new byte[w * h];
@@ -156,7 +158,9 @@ final class Sketch {
 
     /** The colour under the paint (r, g, b per pixel, a little more colourful than seen), or null when this side has no pixels: with diffusion
      *  colours (sites, sc: 0.48) smooth colour solved from them, walls at the lines; without them the cells' colour blurred within the lines. */
-    static float[] colour(int[] px, byte[] mask, boolean personSide, int w, int h, float[] edge, int[] sites, int[] sc) {
+    static float[] colour(int[] px, byte[] mask, boolean personSide, int w, int h, float[] edge, int[] sites, int[] sc) { return colour(px, mask, personSide, w, h, edge, sites, sc, false); }
+    /** rich: solved softly (diffuseSoft). */
+    private static float[] colour(int[] px, byte[] mask, boolean personSide, int w, int h, float[] edge, int[] sites, int[] sc, boolean rich) {
         int c = Math.max(4, w / CELLS), gw = (w + c - 1) / c, gh = (h + c - 1) / c, n = gw * gh;
         float[] g = new float[n * 3]; int[] cnt = new int[n];
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
@@ -188,6 +192,7 @@ final class Sketch {
             for (int k = 0; k < 3; k++) v[k] = (1 - ay) * ((1 - ax) * g[3 * (y0 * gw + x0) + k] + ax * g[3 * (y0 * gw + x1) + k]) + ay * ((1 - ax) * g[3 * (y1 * gw + x0) + k] + ax * g[3 * (y1 * gw + x1) + k]);
             int i = 3 * (y * w + x); for (int k = 0; k < 3; k++) col[i + k] = v[k];
         }
+        if (rich && sites != null) { diffuseSoft(col, mask, personSide, w, h, edge, sites, sc); return stretch(sat(col, 1.08f)); }
         if (sites != null && diffuse(col, px, mask, personSide, w, h, edge, sites, sc)) return sat(col);
         for (int it = 0; it < 3; it++) {                                           // edge-stopped blur (recursive, rows then columns, both ways), wide to narrow
             float a = (float) Math.exp(-Math.sqrt(2) / (2f * c / (1 << it)));
@@ -204,8 +209,17 @@ final class Sketch {
         return sat(col);
     }
 
-    private static float[] sat(float[] col) {
-        for (int i = 0; i < col.length; i += 3) { float grey = (col[i] + col[i + 1] + col[i + 2]) / 3; for (int k = 0; k < 3; k++) col[i + k] = Math.max(0, Math.min(255, grey + 1.25f * (col[i + k] - grey))); }
+    /** The paper's tint lifts black to about 42 and lowers white to about 205 (tools/cues): taken back before the paint. */
+    private static float[] stretch(float[] col) {
+        for (int i = 0; i + 2 < col.length; i += 3) {                           // the light; the colour keeps its strength, as stronger colour turned dark skin red
+            float y = 0.3f * col[i] + 0.6f * col[i + 1] + 0.1f * col[i + 2], z = 126 + 1.2f * (y - 126), g = Math.max(1, Math.min(1.12f, z / Math.max(1, y)));
+            for (int k = 0; k < 3; k++) col[i + k] = Math.max(0, Math.min(255, z + g * (col[i + k] - y)));
+        }
+        return col;
+    }
+    private static float[] sat(float[] col) { return sat(col, 1.25f); }
+    private static float[] sat(float[] col, float by) {
+        for (int i = 0; i < col.length; i += 3) { float grey = (col[i] + col[i + 1] + col[i + 2]) / 3; for (int k = 0; k < 3; k++) col[i + k] = Math.max(0, Math.min(255, grey + by * (col[i + k] - grey))); }
         return col;
     }
 
@@ -238,6 +252,38 @@ final class Sketch {
             if (m > 0) { col[3 * i] = s0 / m; col[3 * i + 1] = s1 / m; col[3 * i + 2] = s2 / m; }
         }
         return true;
+    }
+
+    /** Rich's diffusion colours: every pixel is drawn a little to the smooth coarse colour (col as it comes) and firmly to the sites' colours, and
+     *  otherwise is the mean of its neighbours not across a line. Hard known pixels (diffuse) left a dot at every coarse square's centre. */
+    static final float PULL = 0.004f, PULL_SITE = 5f;
+    static void diffuseSoft(float[] col, byte[] mask, boolean personSide, int w, int h, float[] edge, int[] sites, int[] sc) {
+        int n = w * h; float[] tgt = new float[3 * n], wt = new float[n], open = new float[n];
+        for (int i = 0; i < n; i++) { open[i] = personSide && mask[i] == 0 ? 0 : edge == null ? 1 : Math.max(0, 1 - 1.6f * edge[i]); wt[i] = PULL; for (int k = 0; k < 3; k++) tgt[3 * i + k] = PULL * col[3 * i + k]; }
+        for (int j = 0; j < sc.length; j++) {
+            int x = sites[2 * j], y = sites[2 * j + 1]; if (x < 0 || sc[j] == 0 || x >= w || y >= h) continue;
+            int i = y * w + x; if (mask != null && (mask[i] != 0) != personSide) continue;
+            wt[i] += PULL_SITE; for (int k = 0; k < 3; k++) tgt[3 * i + k] += PULL_SITE * (sc[j] >> (16 - 8 * k) & 255);
+        }
+        solveSoft(col, tgt, wt, open, w, h);
+    }
+    /** (tgt: target times weight.) The half-size problem first, then 12 sweeps here. */
+    private static void solveSoft(float[] col, float[] tgt, float[] wt, float[] open, int w, int h) {
+        if (w > 12 && h > 12) {
+            int w2 = (w + 1) / 2, h2 = (h + 1) / 2, n2 = w2 * h2; float[] c2 = new float[3 * n2], t2 = new float[3 * n2], u2 = new float[n2], o2 = new float[n2]; int[] cn = new int[n2]; java.util.Arrays.fill(o2, 1);
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { int i = y * w + x, j = (y / 2) * w2 + x / 2; cn[j]++; u2[j] += wt[i]; o2[j] = Math.min(o2[j], open[i] + 0.001f); for (int k = 0; k < 3; k++) { c2[3 * j + k] += col[3 * i + k]; t2[3 * j + k] += tgt[3 * i + k]; } }
+            for (int j = 0; j < n2; j++) for (int k = 0; k < 3; k++) c2[3 * j + k] /= cn[j];
+            solveSoft(c2, t2, u2, o2, w2, h2);
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { int i = y * w + x, j = (y / 2) * w2 + x / 2; for (int k = 0; k < 3; k++) col[3 * i + k] = c2[3 * j + k]; }
+        }
+        for (int it = 0; it < 12; it++) for (int q = 0; q < w * h; q++) {
+            int i = (it & 1) == 0 ? q : w * h - 1 - q, x = i % w, y = i / w; float s = wt[i], r = tgt[3 * i], g = tgt[3 * i + 1], b = tgt[3 * i + 2], a;
+            if (x > 0) { a = open[i - 1] + 0.002f; s += a; r += a * col[3 * i - 3]; g += a * col[3 * i - 2]; b += a * col[3 * i - 1]; }
+            if (x < w - 1) { a = open[i + 1] + 0.002f; s += a; r += a * col[3 * i + 3]; g += a * col[3 * i + 4]; b += a * col[3 * i + 5]; }
+            if (y > 0) { int j = 3 * (i - w); a = open[i - w] + 0.002f; s += a; r += a * col[j]; g += a * col[j + 1]; b += a * col[j + 2]; }
+            if (y < h - 1) { int j = 3 * (i + w); a = open[i + w] + 0.002f; s += a; r += a * col[j]; g += a * col[j + 1]; b += a * col[j + 2]; }
+            col[3 * i] = r / s; col[3 * i + 1] = g / s; col[3 * i + 2] = b / s;
+        }
     }
 
     /** Free unknown pixels become the mean of their free neighbours; a half-size problem first gives the start (a coarse cell is free when at
@@ -274,8 +320,9 @@ final class Sketch {
      *  cells about w/CELLS wide over the person's pixels (or the room's), enlarged smoothly, a little more colourful, then blurred widely but
      *  stopped at the objects' edges (edge: 0 to 1, may be null), so each object keeps its own colour and the edges stay sharp; the pigment
      *  pools a little along the edges, blooms unevenly and takes light from the paper. */
-    static int[] wash(int[] px, byte[] mask, boolean personSide, int w, int h, float[] edge, int[] sites, int[] sc) {
-        float[] col = colour(px, mask, personSide, w, h, edge, sites, sc);
+    static int[] wash(int[] px, byte[] mask, boolean personSide, int w, int h, float[] edge, int[] sites, int[] sc) { return wash(px, mask, personSide, w, h, edge, sites, sc, false); }
+    private static int[] wash(int[] px, byte[] mask, boolean personSide, int w, int h, float[] edge, int[] sites, int[] sc, boolean rich) {
+        float[] col = colour(px, mask, personSide, w, h, edge, sites, sc, rich);
         if (col == null) { int[] o = new int[w * h]; java.util.Arrays.fill(o, PAPER); return o; }
         int c = Math.max(4, w / CELLS);
         float[] pool = null;
@@ -284,9 +331,9 @@ final class Sketch {
         int[] o = new int[w * h];
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
             int i = y * w + x;
-            float dens = 0.62f + 0.22f * noise(x / (float) bloom, y / (float) bloom, personSide ? 11 : 5);
-            if (pool != null) dens *= 1 + 0.2f * Math.min(1, 3 * pool[i]);       // darker along the edges
-            float grain = hash(x, y, 3) * 2 - 1;
+            float dens = rich ? 0.92f + 0.06f * noise(x / (float) bloom, y / (float) bloom, personSide ? 11 : 5) : 0.62f + 0.22f * noise(x / (float) bloom, y / (float) bloom, personSide ? 11 : 5);
+            if (pool != null) dens *= 1 + (rich ? 0.08f : 0.2f) * Math.min(1, 3 * pool[i]);       // darker along the edges
+            float grain = (hash(x, y, 3) * 2 - 1) * (rich ? 0.4f : 1);
             int v = 0;
             for (int k = 0; k < 3; k++) {
                 float pap = PAPER >> (16 - 8 * k) & 255, absorb = 1 - col[3 * i + k] / 255f;   // paint takes light from the paper
@@ -296,6 +343,15 @@ final class Sketch {
             o[i] = v;
         }
         return o;
+    }
+
+    /** The face canvas's paint (FaceLines): as wash, all colours from the sites (st, sc), or the coarse colours without them. */
+    static int[] faceWash(int[] base, byte[] mask, int cw, int ch, float[] edge, int[] st, int[] sc) { return wash(base, mask, true, cw, ch, edge, st, sc, true); }
+
+    /** The face canvas's colours alone (FaceLines.solved), before the paint. */
+    static float[] faceColour(int[] base, byte[] mask, int cw, int ch, float[] edge, int[] st, int[] sc) {
+        float[] col = new float[3 * cw * ch]; for (int i = 0; i < cw * ch; i++) for (int k = 0; k < 3; k++) col[3 * i + k] = base[i] >> (16 - 8 * k) & 255;
+        diffuseSoft(col, mask, true, cw, ch, edge, st, sc); return col;
     }
 
     /** Smooth value noise in 0..1 (bilinear between hashed lattice points, smoothstepped). */
@@ -339,18 +395,147 @@ final class Sketch {
 
     /** As frame, while a new key fades in: the key before (was, its own camera movement wasCam) still gives a = 256 - fade of the washes,
      *  its outline fades out, and the face's lines are drawn once. */
-    static int[] frame(Key k, float[] face, float[] cam, Key was, float[] wasCam, int fade, int w, int h) {
+    static int[] frame(Key k, float[] face, float[] cam, Key was, float[] wasCam, int fade, int w, int h) { return frame(k, face, cam, was, wasCam, fade, null, null, w, h); }
+
+    /** The morph (Sketch detail Rich): the person moved in two parts, head and torso, joined smoothly over the neck, instead of as one stiff
+     *  piece, and over it the face's own lines and colours moved by the triangle mesh of the face points (PuppetDraw.field). refBody: the key's body points; body: the present ones; fine: the face as last sent,
+     *  fineWas the one before, which fades out (fineFade of 256 is the new one); gaze: where the pupils are now, or null. */
+    static final class Morph { float[] refBody, body, gaze; FaceLines.Pic fine, fineWas; int fineFade = 256; }
+
+    /** As frame, with the morph for the key (m) and the key before (mWas), or nulls for the stiff drawing. */
+    static int[] frame(Key k, float[] face, float[] cam, Key was, float[] wasCam, int fade, Morph m, Morph mWas, int w, int h) {
         float S = scale(w, h); int W = outW(w, h), H = outH(w, h);
         int[] o = new int[W * H]; byte[] cov = new byte[W * H];
-        layer(k, face, cam, w, h, S, W, H, o, cov);
+        if (m == null) layer(k, face, cam, w, h, S, W, H, o, cov); else morphLayer(k, face, cam, m, w, h, S, W, H, o, cov);
         if (was != null && fade < 256) {
             int[] o2 = new int[W * H]; byte[] cov2 = new byte[W * H];
-            layer(was, face, wasCam, w, h, S, W, H, o2, cov2);
+            if (mWas == null) layer(was, face, wasCam, w, h, S, W, H, o2, cov2); else morphLayer(was, face, wasCam, mWas, w, h, S, W, H, o2, cov2);
             for (int i = 0; i < o.length; i++) { o[i] = mix2(o2[i], o[i], fade); int c2 = (cov2[i] & 255) * (256 - fade) >> 8; if (c2 > (cov[i] & 255)) cov[i] = (byte) c2; }
         }
-        if (face != null) features(face, cov, S, W, H, k.pink == null, k);
+        FaceLines.Pic fp = m != null ? m.fine : null;
+        if (face != null && fp != null) eyes(face, m.gaze, fp, o, cov, S, W, H, k);
+        if (face != null) features(face, cov, S, W, H, k.pink == null && fp == null, k, fp != null && m.gaze != null);
         for (int i = 0; i < o.length; i++) { int a = cov[i] & 255; if (a != 0) o[i] = mix2(o[i], 0xff000000 | INK, a); }
         return o;
+    }
+
+    /** From picture pixels to the key's room (the camera's movement undone). */
+    private static double[] roomBack(float[] cam, int w, int h) {
+        if (cam == null || PuppetDraw.isStill(cam)) return new double[]{1, 0, 0, 0, 1, 0};
+        double cx = (w - 1) / 2.0, cy = (h - 1) / 2.0, co = Math.cos(cam[2]) / cam[3], si = Math.sin(cam[2]) / cam[3];
+        return new double[]{co, si, cx - co * (cx + cam[0]) - si * (cy + cam[1]), -si, co, cy + si * (cx + cam[0]) - co * (cy + cam[1])};
+    }
+
+    /** Too many triangles turned over (a head turned far from the key): the stiff movement looks better than a folded face. */
+    static final int FOLDS_MAX = 6;
+
+    /** As layer, the person as head and torso, the face's own lines and colours (m.fine) through its own mesh. */
+    private static void morphLayer(Key k, float[] face, float[] cam, Morph m, int w, int h, float S, int W, int H, int[] o, byte[] cov) {
+        double[] Ro = roomBack(cam, w, h), Rr = out(Ro, S), Ti = invert(similarity(k.ref, face));
+        double[] Bi = null; double cx = 0, cy = 0, vx = 0, vy = 0;              // the torso's way back; the chin, and down from it in parts of the neck
+        if (k.person != null && k.ref != null && face != null) {
+            double[] hd = headMove(k.ref, face); Ti = invert(hd); Bi = invert(torsoMove(m.refBody, m.body, hd, k.ref));
+            double[] L = mid(face, 0, 1), R = mid(face, 2, 3); double ex = R[0] - L[0], ey = R[1] - L[1], l2 = Math.max(9, ex * ex + ey * ey); cx = face[38]; cy = face[39]; double he = Math.sqrt(l2), nx = -ey / 2, ny = (ex + he) / 2, nl = Math.max(0.3 * he, Math.hypot(nx, ny)); vx = nx / nl / he; vy = ny / nl / he;   // half the head's tilt: a tilted head must not take a shoulder with it
+        }
+        FaceLines.Pic[] fp = {m.fine, m.fineFade < 256 ? m.fineWas : null}; float[][][] G = new float[2][][];
+        for (int j = 0; j < 2; j++) if (fp[j] != null && face != null && PuppetDraw.folds(fp[j].ref, face) <= FOLDS_MAX) G[j] = PuppetDraw.field(w, h, fp[j].ref, null, face, null, 1, false);
+        double[][] stiff = new double[2][]; for (int j = 0; j < 2; j++) if (fp[j] != null && face != null && G[j] == null) stiff[j] = invert(similarity(fp[j].ref, face));
+        double fx0 = 1e9, fy0 = 1e9, fx1 = -1e9, fy1 = -1e9;                      // where the face canvas can be: the face's box and an eye distance and more round it
+        if (face != null) { for (int i = 0; i < 60; i += 2) { fx0 = Math.min(fx0, face[i]); fx1 = Math.max(fx1, face[i]); fy0 = Math.min(fy0, face[i + 1]); fy1 = Math.max(fy1, face[i + 1]); } double r = Math.max(fx1 - fx0, fy1 - fy0); fx0 -= r; fx1 += r; fy0 -= r; fy1 += r; }
+        int lim = (w - 1) << 16, limY = (h - 1) << 16; double[] q = new double[2];
+        for (int Y = 0; Y < H; Y++) for (int X = 0; X < W; X++) {
+            double x = (X + 0.5) / S - 0.5, y = (Y + 0.5) / S - 0.5;
+            long rx = Math.round((Rr[0] * X + Rr[1] * Y + Rr[2]) * 65536), ry = Math.round((Rr[3] * X + Rr[4] * Y + Rr[5]) * 65536);
+            int jx = (int) Math.max(0, Math.min(lim, rx)), jy = (int) Math.max(0, Math.min(limY, ry));
+            int c = rx >= 0 && ry >= 0 && rx <= lim && ry <= limY ? bil(k.room, w, jx, jy) : along(k.room, w, jx, jy, ry < 0 || ry > limY, 12, 2), ink = 0;
+            if (k.person != null) {
+                double sx = Ti[0] * x + Ti[1] * y + Ti[2], sy = Ti[3] * x + Ti[4] * y + Ti[5];
+                if (Bi != null) {
+                    double t = ((x - cx) * vx + (y - cy) * vy + 0.3) / 1.2; t = t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+                    if (t > 0) { sx += t * (Bi[0] * x + Bi[1] * y + Bi[2] - sx); sy += t * (Bi[3] * x + Bi[4] * y + Bi[5] - sy); }
+                }
+                long px = Math.round(sx * 65536), py = Math.round(sy * 65536); boolean in = px >= 0 && py >= 0 && px <= lim && py <= limY;
+                int ix = (int) Math.max(0, Math.min(lim, px)), iy = (int) Math.max(0, Math.min(limY, py)), a = bilB(k.alpha, w, ix, iy);
+                if (a > 0) {
+                    c = mix2(c, in ? bil(k.person, w, ix, iy) : along(k.person, w, ix, iy, py < 0 || py > limY), a);
+                    if (in && a < 255) ink = bilB(k.line, w, ix, iy);
+                    if (in && k.pink != null) ink = Math.max(ink, bilB(k.pink, w, ix, iy) * a >> 8);
+                }
+            }
+            for (int j = 1; j >= 0; j--) {                                      // the face before, then the present one over it
+                FaceLines.Pic f = fp[j]; if (f == null || face == null || x < fx0 || x > fx1 || y < fy0 || y > fy1) continue;
+                double sx, sy;
+                if (G[j] != null) { at(G[j], w, h, x, y, q); sx = x + q[0]; sy = y + q[1]; } else { double[] T = stiff[j]; sx = T[0] * x + T[1] * y + T[2]; sy = T[3] * x + T[4] * y + T[5]; }
+                double u = f.m[0] * sx + f.m[1] * sy + f.m[2], v = f.m[3] * sx + f.m[4] * sy + f.m[5];
+                if (u < 0 || v < 0 || u >= f.cw - 1 || v >= f.ch - 1) continue;
+                int ix = (int) (u * 65536), iy = (int) (v * 65536), a = bilB(f.alpha, f.cw, ix, iy); if (a == 0) continue;
+                if (j == 0 && fp[1] != null) a = a * m.fineFade >> 8;
+                c = mix2(c, bil(f.wash, f.cw, ix, iy), a);
+                ink = (ink * (256 - a) + bilB(f.line, f.cw, ix, iy) * a) >> 8;
+            }
+            o[Y * W + X] = c; if (ink > 0) cov[Y * W + X] = (byte) Math.min(255, ink);
+        }
+    }
+
+    /** The head's movement from the key: the turn, size and shift that best carry the key's still face points onto the present ones. Without the
+     *  brows and the chin: a raised brow or an open mouth must not move the head and the neck. */
+    private static final int[] STILL = {0, 1, 2, 3, 18, 20, 21};
+    static double[] headMove(float[] a, float[] b) {
+        int n = STILL.length; double ax = 0, ay = 0, bx = 0, by = 0, c = 0, s = 0, q = 0;
+        for (int i : STILL) { ax += a[2 * i]; ay += a[2 * i + 1]; bx += b[2 * i]; by += b[2 * i + 1]; }
+        ax /= n; ay /= n; bx /= n; by /= n;
+        for (int i : STILL) { double px = a[2 * i] - ax, py = a[2 * i + 1] - ay, u = b[2 * i] - bx, v = b[2 * i + 1] - by; c += px * u + py * v; s += px * v - py * u; q += px * px + py * py; }
+        if (q < 1e-6) return similarity(a, b);
+        c /= q; s /= q; return new double[]{c, -s, bx - c * ax + s * ay, s, c, by - s * ax - c * ay};
+    }
+
+    /** The torso's movement from the key: the shoulders' (points 0 and 1), its turn and size held within reason because a shoulder outside the
+     *  picture is only guessed; without them half of the head's shift. Elbows and hands are left out: they cross the body and a mesh through them
+     *  tore it (tools/cues, 2026-12-25). */
+    static double[] torsoMove(float[] a, float[] b, double[] head, float[] ref) {
+        if (a == null || b == null) { double x = ref[38], y = ref[39]; return new double[]{1, 0, (head[0] * x + head[1] * y + head[2] - x) / 2, 0, 1, (head[3] * x + head[4] * y + head[5] - y) / 2}; }
+        double ax = a[2] - a[0], ay = a[3] - a[1], bx = b[2] - b[0], by = b[3] - b[1], la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+        double z = la < 1 || lb < 1 ? 1 : Math.max(0.87, Math.min(1.15, lb / la)), t = la < 1 || lb < 1 ? 0 : Math.max(-0.25, Math.min(0.25, Math.atan2(ax * by - ay * bx, ax * bx + ay * by))), c = z * Math.cos(t), s = z * Math.sin(t);
+        double mx = (a[0] + a[2]) / 2, my = (a[1] + a[3]) / 2, nx = (b[0] + b[2]) / 2, ny = (b[1] + b[3]) / 2;
+        return new double[]{c, -s, nx - c * mx + s * my, s, c, ny - s * mx - c * my};
+    }
+
+    /** A movement field read between its pixels, into q. */
+    private static void at(float[][] F, int w, int h, double x, double y, double[] q) {
+        x = Math.max(0, Math.min(w - 1.001, x)); y = Math.max(0, Math.min(h - 1.001, y));
+        int x0 = (int) x, y0 = (int) y, i = y0 * w + x0; double ax = x - x0, ay = y - y0;
+        for (int k = 0; k < 2; k++) { float[] f = F[k]; q[k] = (1 - ay) * ((1 - ax) * f[i] + ax * f[i + 1]) + ay * ((1 - ax) * f[i + w] + ax * f[i + w + 1]); }
+    }
+
+    /** The open eyes (Rich): white, iris and pupil inside the lids, the pupils where the sender saw them. */
+    private static void eyes(float[] f, float[] gaze, FaceLines.Pic p, int[] o, byte[] cov, float S, int W, int H, Key k) {
+        if (gaze == null || p.white == 0) return;
+        double[] L = mid(f, 0, 1), R = mid(f, 2, 3); double ed = Math.hypot(R[0] - L[0], R[1] - L[1]); if (ed < 3) return;
+        double shut = EYE_SHUT * Math.max(EYE_LEAST, Math.max(eyeOpen(f), k.eyeRef * EYE_FORGET)) * ed;
+        int white = onPaper(p.white), iris = p.iris != 0 ? p.iris : 0xff50433a;
+        double lum = luma(iris) / Math.max(1, 0.6 * luma(p.white)); if (lum > 1) { int v = 0xff; for (int s = 16; s >= 0; s -= 8) v = v << 8 | (int) ((iris >> s & 255) / lum); iris = v; }   // half shut eyes give lid colour here: an iris is darker than the white
+        iris = onPaper(iris);
+        for (int e = 0; e < 2; e++) {
+            int a = e == 0 ? 0 : 2, up = e == 0 ? 4 : 6, lo = e == 0 ? 5 : 7;
+            if (Math.hypot(f[2 * up] - f[2 * lo], f[2 * up + 1] - f[2 * lo + 1]) <= shut) continue;
+            double[] A = pt(f, a), B = pt(f, a + 1), U = pt(f, up), D = pt(f, lo); double ux = B[0] - A[0], uy = B[1] - A[1], l2 = ux * ux + uy * uy, l = Math.sqrt(l2); if (l < 1) continue;
+            double ix = (A[0] + B[0]) / 2 + gaze[0] * ux - gaze[1] * uy, iy = (A[1] + B[1]) / 2 + gaze[0] * uy + gaze[1] * ux, ir = 0.095 * ed, pr = 0.042 * ed;
+            double hu = ((U[0] - A[0]) * -uy + (U[1] - A[1]) * ux) / l, hd = ((D[0] - A[0]) * -uy + (D[1] - A[1]) * ux) / l;   // the lids' heights over the line of the corners (up is negative)
+            for (int Y = Math.max(0, (int) ((Math.min(A[1], B[1]) - l) * S)); Y <= Math.min(H - 1, (int) ((Math.max(A[1], B[1]) + l) * S)); Y++) for (int X = Math.max(0, (int) ((Math.min(A[0], B[0]) - 1) * S)); X <= Math.min(W - 1, (int) ((Math.max(A[0], B[0]) + 1) * S)); X++) {
+                double x = (X + 0.5) / S - 0.5, y = (Y + 0.5) / S - 0.5, t = ((x - A[0]) * ux + (y - A[1]) * uy) / l2, v = (-(x - A[0]) * uy + (y - A[1]) * ux) / l; if (t <= 0 || t >= 1) continue;
+                double arc = Math.pow(4 * t * (1 - t), 0.7), top = hu * arc, bot = hd * arc, in = Math.min(v - top, bot - v) * S + 0.5; if (in <= 0) continue;
+                double d = Math.hypot(x - ix, y - iy); int cl = white, w8 = (int) (256 * Math.min(1, in)), i = Y * W + X;
+                double ai = Math.max(0, Math.min(1, (ir - d) * S + 0.5)), rim = Math.max(0, 1 - Math.abs(d - ir) * S / 1.2), ap = Math.max(0, Math.min(1, (pr - d) * S + 0.5));
+                cl = mix2(cl, iris, (int) (255 * ai)); cl = mix2(cl, 0xff000000 | INK, (int) (255 * Math.max(0.6 * rim, 0.92 * ap)));
+                o[i] = mix2(o[i], cl, Math.min(255, w8)); cov[i] = (byte) ((cov[i] & 255) * (256 - w8) >> 8);
+            }
+        }
+    }
+    private static double luma(int c) { return (3 * (c >> 16 & 255) + 6 * (c >> 8 & 255) + (c & 255)) / 10.0; }
+    /** A sent colour as the paint shows it (wash without its noise). */
+    private static int onPaper(int c) {
+        int v = 0; for (int k = 16; k >= 0; k -= 8) { float pap = PAPER >> k & 255, a = Math.min(1, (1 - Math.max(0, Math.min(255, 126 + 1.2f * ((c >> k & 255) - 126))) / 255f) * 0.95f); v = v << 8 | clamp(pap * (1 - a)); }
+        return 0xff000000 | v;
     }
 
     /** One key's washes into o and its outline into cov, read through the camera movement (room) and the eyes' movement (person). */
@@ -442,7 +627,9 @@ final class Sketch {
         double ed = Math.hypot((f[4] + f[6] - f[0] - f[2]) / 2, (f[5] + f[7] - f[1] - f[3]) / 2); if (ed < 1e-6) return 0;
         return (float) ((Math.hypot(f[8] - f[10], f[9] - f[11]) + Math.hypot(f[12] - f[14], f[13] - f[15])) / 2 / ed);
     }
-    static void features(float[] f, byte[] cov, float S, int W, int H, boolean all, Key k) {
+    static void features(float[] f, byte[] cov, float S, int W, int H, boolean all, Key k) { features(f, cov, S, W, H, all, k, false); }
+    /** ownPupils: the pupils are drawn already (eyes). */
+    static void features(float[] f, byte[] cov, float S, int W, int H, boolean all, Key k, boolean ownPupils) {
         Brush b = new Brush(cov, S, W, H);
         double[] L = mid(f, 0, 1), R = mid(f, 2, 3);
         double ed = Math.hypot(R[0] - L[0], R[1] - L[1]); if (ed < 3) return;
@@ -454,7 +641,7 @@ final class Sketch {
         for (int e = 0; e < 2; e++) {                                                          // eyes
             int o = e == 0 ? 0 : 2, up = e == 0 ? 4 : 6, lo = e == 0 ? 5 : 7;
             double open = Math.hypot(f[2 * up] - f[2 * lo], f[2 * up + 1] - f[2 * lo + 1]);
-            if (open > shut) { b.spline(new double[][]{pt(f, o), pt(f, up), pt(f, o + 1), pt(f, lo)}, true, wd * 0.8, 0.9); double[] c = mid(f, up, lo); b.disk(c[0], c[1], Math.min(0.075 * ed, 0.42 * open) * S, 0.95); }
+            if (open > shut) { b.spline(new double[][]{pt(f, o), pt(f, up), pt(f, o + 1), pt(f, lo)}, true, wd * 0.8, 0.9); double[] c = mid(f, up, lo); if (!ownPupils) b.disk(c[0], c[1], Math.min(0.075 * ed, 0.42 * open) * S, 0.95); }
             else b.spline(new double[][]{pt(f, o), mid(f, up, lo), pt(f, o + 1)}, false, wd, 0.9);
         }
         int[] outer = {12, 22, 16, 23, 13, 25, 17, 24}, inner = {12, 26, 14, 27, 13, 29, 15, 28};   // lips

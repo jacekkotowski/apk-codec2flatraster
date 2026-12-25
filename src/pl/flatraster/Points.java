@@ -32,7 +32,7 @@ final class Points implements java.io.Closeable {
         }
     }
 
-    Points(int[] sizes) { this(sizes, java.util.Arrays.equals(sizes, PuppetDraw.SIZES)); }
+    Points(int[] sizes) { this(sizes, java.util.Arrays.equals(sizes, PuppetDraw.SIZES) || java.util.Arrays.equals(sizes, PuppetDraw.SIZES_RICH)); }
 
     /** coarse (0.48.3, Puppet files of version 8): the face's points are coded in steps of 2 units (the eyelids 4 to 7, 0.48.4, and the mouth
      *  corners and inner lips 12 to 15 in single units: the owner saw his open eyes drawn shut) and the body's in steps of 4, so the detector's

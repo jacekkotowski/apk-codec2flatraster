@@ -16,7 +16,12 @@ final class Ink {
 
     /** The line map is the picture's size divided by the smallest whole number that brings its long side to 160 pixels or less (where it was
      *  measured; 0.43 halved, so 360 x 480 got 90 x 120 and lost most lines). */
-    static int scale(int w, int h) { return Math.max(1, (Math.max(w, h) + mapLong - 1) / mapLong); }
+    static int scale(int w, int h) { return scale(w, h, false); }
+    /** rich (Sketch detail Rich): the map at the picture's own size up to RICH_LONG. */
+    static int scale(int w, int h, boolean rich) { int l = rich ? RICH_LONG : mapLong; return Math.max(1, (Math.max(w, h) + l - 1) / l); }
+    static final int RICH_LONG = 480;
+    /** The byte cap of a fresh rich map (room and body; the face has its own packet). */
+    static int richBytes = 3500;
 
     final int w, h, s, mw, mh;
     /** Sketch: the person's own lines too (faces, hair, glasses, clothes), traced with the person's own thresholds (jni/ink.h INK_P_K10). */
@@ -24,7 +29,9 @@ final class Ink {
     private final byte[] prev;
     private boolean have;
 
-    Ink(int w, int h) { this.w = w; this.h = h; s = scale(w, h); mw = (w + s - 1) / s; mh = (h + s - 1) / s; prev = new byte[mw * mh]; }
+    final boolean rich;
+    Ink(int w, int h) { this(w, h, false); }
+    Ink(int w, int h, boolean rich) { this.w = w; this.h = h; this.rich = rich; s = scale(w, h, rich); mw = (w + s - 1) / s; mh = (h + s - 1) / s; prev = new byte[mw * mh]; }
 
     /** The INK packet for a key picture, or null (no person mask: lines would land on the person; the next key then starts afresh).
      *  rgba: the frame as the models saw it (ow x oh); mask: the picture's person mask (w x h, 1 = person); cam: the background's movement since the
@@ -35,12 +42,12 @@ final class Ink {
     byte[] encode(byte[] rgba, int ow, int oh, byte[] mask, float[] cam, int gw, boolean[] keep) {
         if (rgba == null || mask == null) { have = false; return null; }
         byte[] m = new byte[mw * mh];
-        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (mask[y * w + x] != 0) m[(y / s) * mw + x / s] = (byte) (person ? 2 : 1);
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (mask[y * w + x] != 0) m[(y / s) * mw + x / s] = (byte) (person ? mask[y * w + x] == 4 ? 4 : 2 : 1);
         if (keep != null && have) for (int y = 0; y < mh; y++) for (int x = 0; x < mw; x++) {     // a cell is kept if its middle is
             int px = Math.min(w - 1, x * s + s / 2), py = Math.min(h - 1, y * s + s / 2); if (keep[py * w + px] && m[y * mw + x] == 0) m[y * mw + x] = 3;
         }
         byte[] out = new byte[mw * mh * 2 + 64];   // more than any cap
-        int r = Exact.encodeInk(rgba, ow, oh, m, mw, mh, prev, have, guess(cam, gw, mw, have), person ? Math.max(maxBytes, MAX_BYTES_PERSON) : maxBytes, out);
+        int r = Exact.encodeInk(rgba, ow, oh, m, mw, mh, prev, have, guess(cam, gw, mw, have), rich ? richBytes : person ? Math.max(maxBytes, MAX_BYTES_PERSON) : maxBytes, out);
         if (r < 0) { have = false; return null; }
         have = true;
         return java.util.Arrays.copyOf(out, r);
@@ -66,7 +73,8 @@ final class Ink {
         final int s, mw, mh;
         private final Exact ex; private final int[] px;
         private boolean ok, got;
-        Reader(int w, int h) { s = scale(w, h); mw = (w + s - 1) / s; mh = (h + s - 1) / s; ex = new Exact(mw, mh); px = new int[mw * mh]; }
+        Reader(int w, int h) { this(w, h, false); }
+        Reader(int w, int h, boolean rich) { s = scale(w, h, rich); mw = (w + s - 1) / s; mh = (h + s - 1) / s; ex = new Exact(mw, mh); px = new int[mw * mh]; }
         /** At every key picture, before its INK packet. */
         void key() { if (!got) ok = false; got = false; }
         /** The line map (mw x mh, 1 = line) of one INK packet, or null. */
