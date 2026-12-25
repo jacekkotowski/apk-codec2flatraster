@@ -149,7 +149,7 @@ final class PuppetPlayback implements java.io.Closeable {
             float[] kf = !s.pics.isEmpty() && s.pics.get(0).t == s.t ? s.pics.get(0).face : null;   // the key picture's own face points (the sender's)
             if (s.edge != null) {
                 int[] fs = rich ? new int[0] : EdgeColours.faceSites(kf, w, h); if (EdgeColours.faces(s.edge) != fs.length / 2) fs = new int[0];
-                sites = EdgeColours.join(EdgeColours.sites(s.ink, s.inkMw, s.ink.length / s.inkMw, s.inkS, EdgeColours.stepFor(rich), EdgeColours.offFor(rich)), fs); sc = EdgeColours.decode(s.edge, sites, s.keyPx, w); if (sc == null) sites = null; }
+                sites = EdgeColours.join(EdgeColours.sites(s.ink, s.inkMw, s.ink.length / s.inkMw, s.inkS, EdgeColours.stepFor(rich), EdgeColours.offFor(rich)), rich ? EdgeColours.rimSites(s.mask, w, h) : fs); sc = EdgeColours.decode(s.edge, sites, s.keyPx, w); if (sc == null) sites = null; }
             s.sketch = Sketch.key(s.keyPx, s.mask, w, h, s.refFace, s.ink, s.inkMw, s.inkS, sites, sc, rich);
         }
         return s.sketch;

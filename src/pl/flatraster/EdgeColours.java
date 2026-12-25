@@ -42,6 +42,31 @@ final class EdgeColours {
         return java.util.Arrays.copyOf(o, n);
     }
 
+    /** Rich: colour places on both sides of the person's outline, OUT picture pixels from it, one pair a cell of stepRich. Both sides know the mask,
+     *  so only the colours are sent. Without them the coarse squares of the wall colour the hair along a thin head (tools/cues, 2026-12-25). */
+    static final int OUT = 5;
+    static int[] rimSites(byte[] m, int w, int h) {
+        if (m == null) return new int[0];
+        int[] o = new int[64]; int n = 0, st = stepRich;
+        for (int cy = 0; cy < h; cy += st) for (int cx = 0; cx < w; cx += st) {
+            double mx = cx + (st - 1) / 2.0, my = cy + (st - 1) / 2.0, bd = 1e9; int bx = -1, by = -1;
+            for (int y = Math.max(1, cy); y < Math.min(h - 1, cy + st); y++) for (int x = Math.max(1, cx); x < Math.min(w - 1, cx + st); x++) {
+                int i = y * w + x; if (m[i] == 0 || (m[i - 1] != 0 && m[i + 1] != 0 && m[i - w] != 0 && m[i + w] != 0)) continue;
+                double d = (x - mx) * (x - mx) + (y - my) * (y - my); if (d < bd) { bd = d; bx = x; by = y; }
+            }
+            if (bx < 0) continue;
+            double nx = 0, ny = 0;                                                // towards the person
+            for (int dy = -4; dy <= 4; dy++) for (int dx = -4; dx <= 4; dx++) { int x = bx + dx, y = by + dy; if (x >= 0 && y >= 0 && x < w && y < h) { int v = m[y * w + x] != 0 ? 1 : -1; nx += v * dx; ny += v * dy; } }
+            double l = Math.hypot(nx, ny); if (l < 1) continue;
+            if (n + 4 > o.length) o = java.util.Arrays.copyOf(o, 2 * o.length);
+            for (int side = 1; side >= -1; side -= 2) {
+                int x = (int) Math.round(bx + side * OUT * nx / l), y = (int) Math.round(by + side * OUT * ny / l); boolean ok = x >= 0 && y >= 0 && x < w && y < h && (m[y * w + x] != 0) == (side > 0);
+                o[n++] = ok ? x : -1; o[n++] = ok ? y : -1;
+            }
+        }
+        return java.util.Arrays.copyOf(o, n);
+    }
+
     /** Line sites, then face sites (0.48.1): fixed places of the face from the key's face points (or none), so its shading is kept where it
      *  has no lines (the owner: the shade on the upper lid under the brow). */
     static int[] join(int[] a, int[] b) { int[] o = java.util.Arrays.copyOf(a, a.length + b.length); System.arraycopy(b, 0, o, a.length, b.length); return o; }

@@ -193,7 +193,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
             if (rich && im != null) im = withoutFace(im);
             byte[] ik = inkLines && im != null ? ink.encode(lineRgba(), lineW(), lineH(), im, backgroundMove(), last.gw) : ink.encode(null, 0, 0, null, null, 0);
             if (ik != null) { sink.video(FrvWriter.INK, timeMs, ik); inkBytes += ik.length; inkKeys++; if (ik[0] == 1) inkChanges++; }
-            byte[] eb = sketch && ik != null ? edgePacket(c.data, null) : null;
+            byte[] eb = sketch && ik != null ? edgePacket(c.data, null, rich ? pm : null) : null;
             if (eb != null) { sink.video(FrvWriter.EDGE, timeMs, eb); edgeBytes += eb.length; }
             keyNote += inkLines ? (ik != null ? ", lines " + ik.length + " B (" + (ik[0] == 1 ? "change" : "fresh") + ")" : ", no lines") : "";
             if (eb != null) keyNote += ", colours " + eb.length + " B";
@@ -247,7 +247,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     }
 
     /** The EDGE packet (0.48): the camera's colours beside the lines both sides now hold, against the key as the player decodes it. */
-    private byte[] edgePacket(byte[] keyData, boolean[] keep) {           // keep: a strip key's covered pixels (0.49), no sites there, no face sites
+    private byte[] edgePacket(byte[] keyData, boolean[] keep, byte[] rim) {           // keep: a strip key's covered pixels (0.49), no sites there, no face sites
         byte[] map = ink.map(); if (map == null || last.rgba == null) return null;
         if (keyDec == null) keyDec = new Exact(w, h);
         int[] kp = new int[w * h]; if (!keyDec.decode(FrvWriter.KEY, keyData, kp)) return null;
@@ -255,7 +255,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         float[] face = null;                                                  // the key's face points as the player will decode them
         if (last.face != null) { int[] fu = new int[PuppetDraw.SIZES[0] * 2]; put(fu, 0, last.face); points.round(rich ? new int[]{1, 0, 0, 0} : new int[]{1, 0, 0}, fu); face = PuppetDraw.unitsToPixels(fu, 0, PuppetDraw.FACE, true, w); }
         int[] fs = keep != null || rich ? new int[0] : EdgeColours.faceSites(face, w, h);
-        int[] st = EdgeColours.sites(map, ink.mw, ink.mh, ink.s, EdgeColours.stepFor(rich), EdgeColours.offFor(rich)); if (keep != null) st = EdgeColours.only(st, keep, w);
+        int[] st = EdgeColours.sites(map, ink.mw, ink.mh, ink.s, EdgeColours.stepFor(rich), EdgeColours.offFor(rich)); if (keep != null) st = EdgeColours.only(st, keep, w); if (rim != null) st = EdgeColours.join(st, EdgeColours.rimSites(rim, w, h));
         return EdgeColours.encode(EdgeColours.join(st, fs), fs.length / 2, (x, y) -> {
             int cx = (int) ((x + 0.5) * ow / w), cy = (int) ((y + 0.5) * oh / h); long sr = 0, sg = 0, sb = 0; int n = 0;
             for (int yy = Math.max(0, cy - r); yy <= Math.min(oh - 1, cy + r); yy++) for (int xx = Math.max(0, cx - r); xx <= Math.min(ow - 1, cx + r); xx++) { int o = 4 * (yy * ow + xx); sr += rgba[o] & 255; sg += rgba[o + 1] & 255; sb += rgba[o + 2] & 255; n++; }
@@ -298,7 +298,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         ink.person = true;
         byte[] ik = ink.encode(lineRgba(), lineW(), lineH(), new byte[w * h], mv, last.gw, cov);
         if (ik != null) { sink.video(FrvWriter.INK, timeMs, ik); inkBytes += ik.length; inkKeys++; if (ik[0] == 1) inkChanges++; }
-        byte[] eb = ik != null ? edgePacket(c.data, cov) : null;
+        byte[] eb = ik != null ? edgePacket(c.data, cov, null) : null;
         if (eb != null) { sink.video(FrvWriter.EDGE, timeMs, eb); edgeBytes += eb.length; }
         keyNote = "strip key " + c.data.length + " B (" + 100 * (lev.length - nc) / lev.length + "% new)" + (ik != null ? ", lines " + ik.length + " B" : ", no lines") + (eb != null ? ", colours " + eb.length + " B" : "");
         lastKeyMs = timeMs; stripRun++; points.reset();
