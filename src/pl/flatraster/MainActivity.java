@@ -226,7 +226,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
     }
 
     /** The status line's encoder text, live (the Puppet encoder reports whether it found the person mask). */
-    private String describeEncoder() { PictureEncoder en = enc; String s = en != null ? en.describe() : encoderInfo; return s == null || s.isEmpty() ? s : version() + lastPlay() + (Exits.line.isEmpty() ? "" : ", " + Exits.line) + ", picture " + Math.round(pictureMs) + " ms, filter " + Math.round(filterMs) + " ms, screen " + Math.round(screenMs) + " ms, " + s; }
+    private String describeEncoder() { PictureEncoder en = enc; String s = en != null ? en.describe() : encoderInfo; return s == null || s.isEmpty() ? s : version() + lastPlay() + (Exits.line.isEmpty() ? "" : ", " + Exits.line) + ", picture " + Math.round(pictureMs) + " ms (" + (fps == Math.rint(fps) ? String.valueOf(Math.round(fps)) : String.valueOf(fps)) + " a second set), filter " + Math.round(filterMs) + " ms, screen " + Math.round(screenMs) + " ms, " + s; }
     /** The last playback's speed, kept when the app is closed (0.56). */
     private String lastPlay() {
         android.content.SharedPreferences sp = getPreferences(MODE_PRIVATE); String l = Player.lastPlay;
