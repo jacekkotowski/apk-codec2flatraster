@@ -17,6 +17,8 @@ final class RateLimit {
         at = ms; perSec = p;
     }
     void sent(int bytes) { credit -= bytes + HEADER; }
+    /** Seconds of the rate owed (negative: saved up); 0 without a limit. */
+    double debt() { return perSec == 0 ? 0 : -credit / perSec; }
     boolean fine() { return perSec == 0 || credit > 0; }
     boolean extra() { return perSec == 0 || credit > -EXTRA * perSec; }
 }

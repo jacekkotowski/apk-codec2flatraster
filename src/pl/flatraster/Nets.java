@@ -53,8 +53,8 @@ final class Nets {
     }
 
     /** The line map for Ink (mw x mh: 64 a line, 128 set in all), or null. cls: the segmentation's classes (0 the room), cw x ch, or null. */
-    static byte[] map(Edges e, byte[] rgba, int fw, int fh, byte[] cls, int cw, int ch, int mw, int mh) {
+    static byte[] map(Edges e, byte[] rgba, int fw, int fh, byte[] cls, int cw, int ch, int mw, int mh, float part) {   // part: of the line pixels (a light picture, 0.57)
         if (e == null || e.e == null) return null;
-        return lines(rgba, fw, fh, e.e, e.w, e.h, cls, cw, ch, mw, mh, linePixels * (mw + mh) / 840);
+        return lines(rgba, fw, fh, e.e, e.w, e.h, cls, cw, ch, mw, mh, (int) (linePixels * part) * (mw + mh) / 840);
     }
 }

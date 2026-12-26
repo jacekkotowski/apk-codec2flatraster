@@ -114,6 +114,8 @@ public class MainActivity extends Activity implements CameraSource.Listener {
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setBlockNetworkLoads(true);
         SelfTestRun.restore(this);
+        Exits.watch(this);
+        VoiceBridge.thread(() -> { Exits.look(this); if (!Exits.line.isEmpty() && notice == null && !Exits.line.equals(getPreferences(MODE_PRIVATE).getString("exitSeen", ""))) { notice = "FlatRaster " + Exits.line + ". Settings, Copy crash report."; getPreferences(MODE_PRIVATE).edit().putString("exitSeen", Exits.line).apply(); } }, "exits").start();
         web.addJavascriptInterface(new Bridge(), "Android");
         split = new LinearLayout(this);
         split.addView(preview, new LinearLayout.LayoutParams(0, 0, 1f));
@@ -144,6 +146,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
     @Override protected void onDestroy() {
         getSystemService(DisplayManager.class).unregisterDisplayListener(displayListener);
         synchronized (lock) { if (flat != 0) { Flat.destroy(flat); flat = 0; } }
+        pointThread.shutdown(); screenThread.shutdown();
         super.onDestroy();
     }
 
@@ -223,7 +226,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
     }
 
     /** The status line's encoder text, live (the Puppet encoder reports whether it found the person mask). */
-    private String describeEncoder() { PictureEncoder en = enc; String s = en != null ? en.describe() : encoderInfo; return s == null || s.isEmpty() ? s : version() + lastPlay() + ", filter " + Math.round(filterMs) + " ms, screen " + Math.round(screenMs) + " ms, " + s; }
+    private String describeEncoder() { PictureEncoder en = enc; String s = en != null ? en.describe() : encoderInfo; return s == null || s.isEmpty() ? s : version() + lastPlay() + (Exits.line.isEmpty() ? "" : ", " + Exits.line) + ", picture " + Math.round(pictureMs) + " ms, filter " + Math.round(filterMs) + " ms, screen " + Math.round(screenMs) + " ms, " + s; }
     /** The last playback's speed, kept when the app is closed (0.56). */
     private String lastPlay() {
         android.content.SharedPreferences sp = getPreferences(MODE_PRIVATE); String l = Player.lastPlay;
@@ -261,7 +264,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
     /** Camera thread: posterize the frame, show it, and encode it while recording. */
     @Override public void frame(Image img, int rotation, boolean mirror, long timeNs, int[] faces, int[] faceRect) {
         if (player != null && !recording) return; // the picture area is showing a recording
-        final int[] copy; final int w, h; String fail = null;
+        final int[] copy; final int w, h; String fail = null; long whole0 = System.nanoTime();
         synchronized (lock) {
             int[] s = SIZES[sizeIdx];
             int dw = portrait ? s[1] : s[0], dh = portrait ? s[0] : s[1];
@@ -287,9 +290,14 @@ public class MainActivity extends Activity implements CameraSource.Listener {
             lastCamNs = timeNs;
             Flat.setTrack(flat, palSec < 0 ? trackThr : 0, 2); // palSec -1: a new palette every picture, matched to the previous colours
             faceCount = nFaces;
+            // 0.57: the points are found beside the filter, both from the same camera frame (on the owner's phone 114 ms and 36 ms: one after the other, with
+            // the enlarging for the screen, made 4.3 pictures a second of the 6 asked for).
+            final long tMs = Math.max(0, (timeNs - recStartNs) / 1_000_000); java.util.concurrent.Future<?> points = null;
+            if (recording && enc instanceof CameraAware) { final CameraAware ca = (CameraAware) enc; points = pointThread.submit(() -> ca.cameraFrame(img, rotation, mirror, tMs)); }
             long f0 = System.nanoTime();
             int r = Flat.process(flat, p[0].getBuffer(), p[0].getRowStride(), p[1].getBuffer(), p[2].getBuffer(), p[1].getRowStride(), p[1].getPixelStride(),
                     img.getWidth(), img.getHeight(), rotation, mirror, smooth, HOLD[cleanLvl - 1], cleanLvl, ignoreLvl, i420, argb);
+            if (points != null) try { points.get(); } catch (Exception e) { fail = "Recording stopped: " + (e.getCause() != null ? e.getCause() : e); }   // the frame is theirs until here
             if (r < 0) return;
             joinInfo = Flat.gatherInfo(flat); long f1 = System.nanoTime(); filterMs += ((f1 - f0) / 1e6f - filterMs) / 8;
             cameraOn = true;
@@ -297,14 +305,12 @@ public class MainActivity extends Activity implements CameraSource.Listener {
                 lastPalNs = timeNs;
                 if (recording && enc != null) enc.requestKeyFrame();
             }
-            if (recording && enc != null) {
+            if (recording && enc != null && fail == null) {
                 // Still pictures: compare with the last stored picture, not the last frame, so slow changes add up and get stored.
                 int still = wantCodec == FrvWriter.PUPPET ? 0 : stillLvl;   // Puppet: every picture carries the points (a skipped picture froze the lips)
                 if (still > 0 && frames > 0 && r != 1 && Flat.changed(flat) * 1000L < (long) STILL[still - 1] * fw * fh) skipped++;
                 else {
                     try {
-                        long tMs = Math.max(0, (timeNs - recStartNs) / 1_000_000);
-                        if (enc instanceof CameraAware) ((CameraAware) enc).cameraFrame(img, rotation, mirror, tMs);   // the puppet encoder finds its points in the camera frame
                         enc.encode(i420, tMs); frames++; Flat.markSent(flat);
                     }
                     catch (Exception e) { fail = "Recording stopped: " + e.getMessage(); }
@@ -313,10 +319,21 @@ public class MainActivity extends Activity implements CameraSource.Listener {
             copy = argb.clone(); w = fw; h = fh;
         }
         if (fail != null) { final String f = fail; runOnUiThread(() -> { stopRecording(); notice = f; }); }
-        long s0 = System.nanoTime(); show(copy, w, h, 0); screenMs += ((System.nanoTime() - s0) / 1e6f - screenMs) / 8;
+        pictureMs += ((System.nanoTime() - whole0) / 1e6f - pictureMs) / 8;
+        if (!showing.compareAndSet(false, true)) return;                       // 0.57: enlarged for the screen on a thread of its own; one still at it: this picture is not shown
+        try {
+            screenThread.execute(() -> {
+                long s0 = System.nanoTime();
+                try { if (player == null || recording) show(copy, w, h, 0); } finally { showing.set(false); }
+                screenMs += ((System.nanoTime() - s0) / 1e6f - screenMs) / 8;
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) { showing.set(false); }
     }
+    private final java.util.concurrent.atomic.AtomicBoolean showing = new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.ExecutorService pointThread = java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "points")),
+            screenThread = java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "screen"));
     /** How long the filter and the enlarging for the screen take for a picture, for the status line (0.56): about the last eight. */
-    private volatile float filterMs, screenMs;
+    private volatile float filterMs, screenMs, pictureMs;
 
     /** Draws a picture on the screen. Smooth: enlarged here so that borders between colours run as smooth lines (jni/smooth.c);
      *  otherwise as it is, with hard pixel edges. tol: 0 for the filter's own picture, about 40 for one decoded from video,
@@ -611,6 +628,14 @@ public class MainActivity extends Activity implements CameraSource.Listener {
             runOnUiThread(() -> {
                 getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("Self-test report", SelfTestRun.report()));
                 notice = "Report copied. Paste it where you want it.";
+            });
+        }
+        /** Why the app last stopped by itself (0.57, Exits): on the clipboard. */
+        @JavascriptInterface public boolean hasCrash() { return !Exits.report.isEmpty(); }
+        @JavascriptInterface public void copyCrash() {
+            runOnUiThread(() -> {
+                getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("Crash report", Exits.report));
+                notice = "Crash report copied. Paste it in your chat.";
             });
         }
         @JavascriptInterface public void testStop() { SelfTestRun.cancel(); }

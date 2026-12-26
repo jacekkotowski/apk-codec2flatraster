@@ -19,13 +19,13 @@ public class NetsTest {
         check(java.util.Arrays.equals(e.e, e2.e), "edge net: the same picture gives the same edges");
         int side = 0, flat = 0; for (int y = 60; y < 90; y++) { int m = 0; for (int x = 27; x < 34; x++) m = Math.max(m, e.e[y * w + x] & 255); side += m; flat += e.e[y * w + 60] & 255; }
         check(side / 30 > flat / 30 + 60, "edge net: the box's side stands out (" + side / 30 + ") from its inside (" + flat / 30 + ")");
-        byte[] m = Nets.map(e, f, w, h, cls, w, h, w, h); int n = 0, box = 0, edge = 0;
+        byte[] m = Nets.map(e, f, w, h, cls, w, h, w, h, 1); int n = 0, box = 0, edge = 0;
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if ((m[y * w + x] & 64) != 0) { n++; if (Math.abs(x - 30) < 4 && y > 45 && y < 105) box++; if (Math.abs(x - 150) < 4 && y > 100) edge++; }
         check(box > 40 && edge > 90, "line map: the box's side (" + box + " of 60) and the person's side (" + edge + " of 139) are lines");
         check(n > 0 && n <= Nets.linePixels * (w + h) / 840 * 11 / 10, "line map: within its budget (" + n + " pixels)");
-        check(Nets.map(null, f, w, h, cls, w, h, w, h) == null, "line map: none without edges");
+        check(Nets.map(null, f, w, h, cls, w, h, w, h, 1) == null, "line map: none without edges");
         for (int[] s : new int[][]{{640, 480}, {480, 640}, {161, 97}, {64, 64}}) {      // odd shapes: only that nothing is read or written outside
-            byte[] g = new byte[4 * s[0] * s[1]]; new java.util.Random(3).nextBytes(g); Nets.Edges q = Nets.start(g, s[0], s[1]).get(); Nets.map(q, g, s[0], s[1], null, 0, 0, s[0] * 3 / 4, s[1] * 3 / 4);
+            byte[] g = new byte[4 * s[0] * s[1]]; new java.util.Random(3).nextBytes(g); Nets.Edges q = Nets.start(g, s[0], s[1]).get(); Nets.map(q, g, s[0], s[1], null, 0, 0, s[0] * 3 / 4, s[1] * 3 / 4, 1);
         }
         check(true, "nets: noise at four sizes");
 

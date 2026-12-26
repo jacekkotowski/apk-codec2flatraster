@@ -161,7 +161,7 @@ button.danger:disabled{background:var(--bg);border-color:var(--line);color:var(-
     <label>Treble boost<select id="tb"><option value="0">Off</option><option value="1">Light (+6 dB)</option><option value="2">Strong (+10 dB)</option></select></label>
    </div>
   </details>
-  <button id="tst">Self-test</button>
+  <button id="tst">Self-test</button> <button id="tcrash" hidden>Copy crash report</button>
   <div id="tp" hidden>
    <div id="tpb"><button id="trun">Run self-test</button><button id="tclip">Save test clip</button><button id="tstop" hidden>Stop</button><button id="tcopy" disabled>Copy report</button><button id="tshare" disabled>Share report</button></div>
    <pre id="trep">No report yet.</pre>
@@ -377,6 +377,8 @@ function testTick(){
   $('trep').textContent = (t.step ? t.step + '\n\n' : '') + (t.text || 'No report yet.');
 }
 $('tst').onclick = function(){ var open = $('tp').hidden; $('tp').hidden = !open; if (open) testTick(); };
+$('tcrash').onclick = function(){ A.copyCrash(); };
+setInterval(function(){ if (A.hasCrash) $('tcrash').hidden = !A.hasCrash(); }, 3000);
 $('trun').onclick = function(){ A.testRun(); };
 $('tclip').onclick = function(){ A.testClip(); };
 $('tstop').onclick = function(){ A.testStop(); };

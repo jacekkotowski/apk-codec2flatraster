@@ -50,7 +50,7 @@ final class FrvWriter implements Closeable {
         byte[] h = {'F', 'R', 'V', '1', (byte) (codec == PUPPET ? puppetVersion : codec >= EXACT ? VERSION_TURNED : VERSION), (byte) codec, (byte) (width >> 8), (byte) width, (byte) (height >> 8), (byte) height, (byte) bitstream, (byte) q, 0, 0};
         int c = crc16(h, 0, 12);
         h[12] = (byte) (c >> 8); h[13] = (byte) c;
-        out.write(h); bytes = HEADER;
+        out.write(h); out.flush(); bytes = HEADER; lastFlush = 0;          // 0.57: the header and the first packet at once (the owner's phone had a file of 0 bytes)
     }
 
     synchronized void write(int type, long timeMs, byte[] data, int off, int len) throws IOException {

@@ -23,8 +23,8 @@ public class PanTest {
             for (int i = 0; i < n; i++) {
                 double t = i / 6.0, v = view.at(t), li = light.at(t); byte[] f = new byte[FB], c = new byte[W * H], m = new byte[320 * 240]; Arrays.fill(f, W * H, FB, (byte) 128);
                 for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
-                    double X = x + v; boolean in = person(X, y); double g = in ? (y > 330 ? 60 : 170 + 20 * Math.sin(X / 9) * Math.sin(y / 11.0)) : texture(X / 7 + 40, y / 7.0) ;
-                    f[y * W + x] = (byte) Math.max(16, Math.min(235, g + li)); c[y * W + x] = (byte) (in ? y > 330 ? 4 : 3 : 0); if (((x | y) & 1) == 0) m[y / 2 * 320 + x / 2] = (byte) (in ? 1 : 0);
+                    double X = x + v; boolean in = person(X, y); double g = in ? (y > 330 ? 60 : 170 + 20 * Math.sin(X / 9) * Math.sin(y / 11.0)) : texture(X / 7 + 40, y / 7.0) - (ruled && things(X, y) ? 70 : 0);
+                    f[y * W + x] = (byte) Math.max(16, Math.min(235, 16 + (g - 16) * dim + li)); c[y * W + x] = (byte) (in ? y > 330 ? 4 : 3 : 0); if (((x | y) & 1) == 0) m[y / 2 * 320 + x / 2] = (byte) (in ? 1 : 0);
                 }
                 yuv.seek((long) i * 5 * FB); yuv.write(f); cat.write(c); msk.write(m);
                 float[] p = face(-v), b = body(Math.abs(v) < 400 ? -v : 0); boolean ok = found.at(t);
@@ -47,6 +47,9 @@ public class PanTest {
     /** A smooth texture defined everywhere (PuppetTest's). */
     static double texture(double x, double y) { double gx = (x + 60) / 5, gy = (y + 60) / 5; int ix = (int) Math.floor(gx), iy = (int) Math.floor(gy); double ax = gx - ix, ay = gy - iy; return (1 - ay) * ((1 - ax) * grid(ix, iy) + ax * grid(ix + 1, iy)) + ay * ((1 - ax) * grid(ix, iy + 1) + ax * grid(ix + 1, iy + 1)); }
     private static int grid(int x, int y) { int q = x * 73856093 ^ y * 19349663; q ^= q >>> 13; q *= 0x5bd1e995; q ^= q >>> 15; return 90 + (q & 0xffff) % 130; }
+    static boolean ruled;                                                   // the room has things in it: frames of many sizes, dark lines
+    private static boolean things(double X, double y) { int c = (int) Math.floor(X / 90), r = (int) Math.floor(y / 80); double u = X - 90 * c, v = y - 80 * r, m = 8 + Math.floorMod(c * 7 + r * 13, 24); return u > m && u < 90 - m && v > m && v < 80 - m && !(u > m + 5 && u < 85 - m && v > m + 5 && v < 75 - m); }
+    static double dim = 1;                                                  // the light in the scene (0.57: the owner's room is dark)
     static int taken;
     /** Every picture taken has its points in the file, once against its key; at each full picture but the first also against the one before. */
     static boolean whole(FrvReader r) {
@@ -91,6 +94,20 @@ public class PanTest {
             float[] m = {20, -7, 0.1f, 1.05f}, n = {-6, 11, -0.04f, 0.97f}, q = {100, 50, 400, 300, 240, 10}, one = PuppetDraw.movePoints(PuppetDraw.movePoints(q, w, h, m), w, h, n), two = PuppetDraw.movePoints(q, w, h, PuppetDraw.then(m, n)); double e = 0; for (int i = 0; i < 6; i++) e = Math.max(e, Math.abs(one[i] - two[i]));
             check(e < 0.01, "two movements as one: the same places");
         }
+        for (double li : new double[]{1, 0.25}) {   // a long pan through a room without a stop, 10 kbit/s (0.57): followed all the way, light full pictures on the way, a sharp one once the camera stands
+            dim = li; ruled = true; View pan = t -> ramp(t, 1.5, 7.5, 0, 2600); FrvReader r = run(d, 11, pan, t -> t < 1.9, none, 10000); double worst = 0, gone = 0; long key = 0; Points pd = new Points(PuppetDraw.SIZES_RICH, true); int moving = 0, stood = 0;
+            for (FrvReader.Packet p : r.packets) {
+                if (p.type == FrvWriter.KEY) { pd.reset(); key = p.timeMs; } if (p.type == FrvWriter.INK) { if (p.timeMs > 2500 && p.timeMs < 7500) moving = Math.max(moving, p.data.length); if (p.timeMs > 7700) stood = Math.max(stood, p.data.length); }
+                if (p.type != FrvWriter.POINTS) continue; int[] pr = new int[4], u = new int[pd.points * 2]; if (!pd.decode(p.data, pr, u)) continue;
+                float[] c = PuppetDraw.camFromUnits(u, ((pr[0] != 0 ? PuppetDraw.SIZES[0] : 0) + (pr[1] != 0 ? PuppetDraw.SIZES[1] : 0)) * 2, w); double tr = (pan.at(key / 1000.0) - pan.at(p.timeMs / 1000.0)) * w / W;
+                worst = Math.max(worst, Math.abs(c[0] - tr)); gone = Math.max(gone, Math.abs(tr));
+            }
+            pd.close(); String n = li < 1 ? "a dark room, a long pan: " : "a long pan: "; List<Long> k = keys(r);
+            check(worst < 0.05 * w, n + "the room's place within 5% of the width all the way (worst " + Math.round(1000 * worst / w) / 10.0 + "%)");
+            check(gone < 0.95 * w, n + "a new full picture before the old one has left the view (most " + Math.round(100 * gone / w) + "% of the width, full pictures at " + k + ")");
+            check(moving < 800 && stood > 0, n + "light full pictures on the way (lines at most " + moving + " B, up to 0.56 about 1200), and one more once the camera stands (" + stood + " B)");
+        }
+        dim = 1; ruled = false;
         {   // the player: a lost face goes with the room, and none is drawn on a key made without one
             View pan = t -> ramp(t, 1.5, 2.5, 0, 300); FrvReader r = run(d, 2.4, pan, t -> t < 1.8, none, 0); PuppetPlayback pb = new PuppetPlayback(r); int[] f0 = pb.frameAt(1900), f1 = pb.frameAt(2300); double[] c = new double[2];
             for (int q = 0; q < 2; q++) { long s = 0, n = 0; int[] f = q == 0 ? f0 : f1; for (int y = pb.outH * 9 / 10; y < pb.outH; y++) for (int x = 0; x < pb.outW; x++) { int v = f[y * pb.outW + x]; if ((v >> 8 & 255) < 80) { s += x; n++; } } c[q] = n > 0 ? s / (double) n : -1; }
