@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="pl.flatraster" android:versionCode="69" android:versionName="0.53-test">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="pl.flatraster" android:versionCode="70" android:versionName="0.54">
   <uses-permission android:name="android.permission.CAMERA"/>
   <uses-permission android:name="android.permission.RECORD_AUDIO"/>
   <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
