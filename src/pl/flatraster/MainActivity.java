@@ -537,6 +537,8 @@ public class MainActivity extends Activity implements CameraSource.Listener {
                 PuppetEncoder.mouthTrack = o.optBoolean("pmouth", true);
                 PuppetEncoder.inkLines = o.optBoolean("pink", true);
                 PuppetEncoder.sketch = PuppetPlayback.sketch = o.optBoolean("plook", true);   // Sketch (0.46): sends the light stream and draws Puppet files as ink and watercolour
+                Nets.on = o.optBoolean("pnet", true);                       // light nets for Rich's full pictures (0.52)
+                PuppetEncoder.limitBps = Math.max(0, Math.min(50000, o.optInt("plimit", 10000)));   // rate limit with the voice, Rich only (0.52)
                 PuppetEncoder.richDetail = o.optBoolean("pdet", true);        // Sketch detail: Rich (about 8 kbit/s with voice) or Fewest bytes (as 0.50)
                 smooth = Math.max(0, Math.min(6, o.optInt("smooth", smooth)));
                 palSec = Math.max(-1, Math.min(600, o.optInt("pal", palSec)));

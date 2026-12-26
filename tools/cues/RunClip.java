@@ -6,9 +6,9 @@ import java.io.*; import java.nio.*; import java.nio.file.*; import java.util.*;
 public class RunClip {
     public static void main(String[] a) throws Exception {
         int w = Integer.getInteger("w", 480), h = Integer.getInteger("h", 360), W = 640, H = 480, fb = W * H * 3 / 2; Landmarks.clip = a[0]; Landmarks.dir = a[1];
-        boolean rich = a[3].equals("rich"); int n = (int) (Files.size(Paths.get(a[0])) / fb);
+        boolean rich = a[3].equals("rich"); int one = (int) (Files.size(Paths.get(a[0])) / fb), n = one * Integer.getInteger("loops", 1);   // -Dloops=3: the clip over and over (the rate limit)
         try { PuppetEncoder.class.getDeclaredField("richDetail").setBoolean(null, rich); FrvWriter.class.getDeclaredField("puppetVersion").setInt(null, rich ? 9 : 8); } catch (NoSuchFieldException old) { if (rich) throw old; }   // 0.50 has neither
-        for (String s : System.getProperty("set", "").split(",")) if (s.contains("=")) { String[] k = s.split("="); String[] c = k[0].split("\\."); java.lang.reflect.Field q = Class.forName("pl.flatraster." + c[0]).getDeclaredField(c[1]); if (q.getType() == boolean.class) q.setBoolean(null, k[1].equals("true")); else q.setInt(null, Integer.parseInt(k[1])); }
+        for (String s : System.getProperty("set", "").split(",")) if (s.contains("=")) { String[] k = s.split("="); String[] c = k[0].split("\\."); java.lang.reflect.Field q = Class.forName("pl.flatraster." + c[0]).getDeclaredField(c[1]); if (q.getType() == float.class) q.setFloat(null, Float.parseFloat(k[1])); else if (q.getType() == boolean.class) q.setBoolean(null, k[1].equals("true")); else q.setInt(null, Integer.parseInt(k[1])); }
         long fl = Flat.create(w, h, 8); Flat.setRound(fl, 1); Flat.setTrack(fl, 0, 2); byte[] i420 = new byte[w * h * 3 / 2]; int[] argb = new int[w * h];
         long[] by = new long[16]; int[] cnt = new int[16]; File out = new File(a[2]); long total; String note; StringBuilder log = new StringBuilder();
         try (RandomAccessFile rf = new RandomAccessFile(a[0], "r")) {
@@ -17,8 +17,8 @@ public class RunClip {
             byte[] fr = new byte[fb]; ByteBuffer y = ByteBuffer.allocateDirect(W * H), u = ByteBuffer.allocateDirect(W * H / 4), v = ByteBuffer.allocateDirect(W * H / 4);
             long enc = 0; int pics = 0;
             for (int i = 0; i < n; i++) {
-                rf.readFully(fr); y.clear(); y.put(fr, 0, W * H).flip(); u.clear(); u.put(fr, W * H, W * H / 4).flip(); v.clear(); v.put(fr, W * H * 5 / 4, W * H / 4).flip();
-                long t = i * 1000L / 30; android.media.Image im = new android.media.Image(i);
+                if (i % one == 0) rf.seek(0); rf.readFully(fr); y.clear(); y.put(fr, 0, W * H).flip(); u.clear(); u.put(fr, W * H, W * H / 4).flip(); v.clear(); v.put(fr, W * H * 5 / 4, W * H / 4).flip();
+                long t = i * 1000L / 30; android.media.Image im = new android.media.Image(i % one);
                 if (i % 5 != 0) { en.mouthFrame(im, 0, false, t, false); Thread.sleep(1); Flat.gather(fl, y, W, u, v, W / 2, 1, W, H, 0, false); continue; }
                 Flat.process(fl, y, W, u, v, W / 2, 1, W, H, 0, false, 2, 12, 1, 0, i420, argb);
                 long t0 = System.nanoTime(); en.cameraFrame(im, 0, false, t); en.encode(i420, t); enc += System.nanoTime() - t0; pics++;

@@ -24,7 +24,7 @@ final class Ink {
     static int richBytes = 3500;
 
     /** A line map found by a net for the next rich picture (mw x mh: 64 a line, 128 set in all when it replaces the edge finder), or null. */
-    static volatile byte[] net;
+    byte[] net;
 
     final int w, h, s, mw, mh;
     /** Sketch: the person's own lines too (faces, hair, glasses, clothes), traced with the person's own thresholds (jni/ink.h INK_P_K10). */

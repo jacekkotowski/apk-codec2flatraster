@@ -31,7 +31,7 @@ final class Landmarks implements java.io.Closeable {
     private byte[] rgba = new byte[0];
 
     /** Points of one frame in picture fractions (x, y in 0..1): face = 60 floats, body = 16 floats; null when not found. */
-    static final class Result { float[] face, body, gaze; byte[] full; int fw, fh; /* Rich: the pupils (FaceLines.gaze), and the camera frame at up to FULL pixels, for lines and colours */ byte[] mask; int mw, mh; /* person mask at the size given to the models: 1 = person */ String maskNote = "pose model gave no mask"; byte[] grey; int gw, gh; /* 80 wide grey picture of the frame (the background shift) */ byte[] rgba; int ow, oh; /* the frame as the models saw it (face picture and album); valid until the next detect */ }
+    static final class Result { float[] face, body, gaze; byte[] full; int fw, fh; /* Rich: the pupils (FaceLines.gaze), and the camera frame at up to FULL pixels, for lines and colours */ byte[] mask; int mw, mh; /* person mask at the size given to the models: 1 = person */ String maskNote = "pose model gave no mask"; byte[] classes; int cw, ch; java.util.concurrent.Future<Nets.Edges> edges; long segMs; /* 0.52, full pictures with the light nets: hair 1, body skin 2, face skin 3, clothes 4, other 5; the edge net's answer */ byte[] grey; int gw, gh; /* 80 wide grey picture of the frame (the background shift) */ byte[] rgba; int ow, oh; /* the frame as the models saw it (face picture and album); valid until the next detect */ }
 
     Landmarks(Context ctx) {
         this.ctx = ctx;
@@ -59,6 +59,16 @@ final class Landmarks implements java.io.Closeable {
         long ts = Math.max(lastTs + 1, timeMs); lastTs = ts;            // MediaPipe wants strictly increasing times
         Result r = new Result();
         r.grey = grey; r.gw = GREY_W; r.gh = Math.max(2, GREY_W * oh / ow);
+        if (wantFull) {
+            float q = Math.min(1f, (float) FULL / Math.max(pw, ph)); r.fw = Math.round(pw * q); r.fh = Math.round(ph * q);
+            if (full.length != r.fw * r.fh * 4) full = new byte[r.fw * r.fh * 4];
+            toRgba(img.getPlanes(), sw, sh, rotation, mirror, r.fw, r.fh, full); r.full = full;
+        }
+        java.util.concurrent.Future<?> seg = null;
+        if (wantMask && wantFull && Nets.on) {                            // beside the face and body models, on threads of their own
+            try { Nets.load(ctx.getAssets().open("teed.bin")); r.edges = Nets.start(r.full, r.fw, r.fh); } catch (Throwable e) { r.edges = null; }
+            seg = segThread.submit(() -> segment(r));
+        }
         FaceLandmarkerResult fr = face.detectForVideo(mp, ts);
         if (!fr.faceLandmarks().isEmpty()) {
             List<NormalizedLandmark> l = fr.faceLandmarks().get(0);
@@ -70,18 +80,14 @@ final class Landmarks implements java.io.Closeable {
             for (int i = 0; i < 4; i++) { c[2 * i] = r.face[2 * i]; c[2 * i + 1] = r.face[2 * i + 1] * k; }
             r.gaze = FaceLines.gaze(c, new float[]{l.get(468).x(), l.get(468).y() * k, l.get(473).x(), l.get(473).y() * k});
         }
-        if (wantFull) {
-            float q = Math.min(1f, (float) FULL / Math.max(pw, ph)); r.fw = Math.round(pw * q); r.fh = Math.round(ph * q);
-            if (full.length != r.fw * r.fh * 4) full = new byte[r.fw * r.fh * 4];
-            toRgba(img.getPlanes(), sw, sh, rotation, mirror, r.fw, r.fh, full); r.full = full;
-        }
         PoseLandmarkerResult pr = pose.detectForVideo(mp, ts);
         if (!pr.landmarks().isEmpty()) {
             List<NormalizedLandmark> l = pr.landmarks().get(0);
             r.body = new float[PuppetDraw.BODY * 2];
             for (int i = 0; i < PuppetDraw.BODY; i++) { NormalizedLandmark q = l.get(PuppetDraw.BODY_IDX[i]); r.body[2 * i] = q.x(); r.body[2 * i + 1] = q.y(); }
         }
-        if (wantMask) addMask(r, mp);
+        if (seg != null) try { seg.get(); } catch (Exception e) { r.maskNote = "segmentation failed: " + e; }
+        if (wantMask && r.classes == null) { String n = r.maskNote; addMask(r, mp); if (seg != null) r.maskNote += " (" + n + ")"; }
         r.rgba = rgba; r.ow = ow; r.oh = oh;                              // not a copy: the encoder uses it before the next frame (MainActivity calls cameraFrame, then encode)
         return r;
     }
@@ -132,6 +138,26 @@ final class Landmarks implements java.io.Closeable {
     }
     void closeMouth() { if (mouthFace != null) { mouthFace.close(); mouthFace = null; } }
 
+    private final java.util.concurrent.ExecutorService segThread = java.util.concurrent.Executors.newSingleThreadExecutor(q -> new Thread(q, "segment"));
+    private com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenter segmenter; private boolean segBroken;
+    /** Hair, skin and clothes (0.52): MediaPipe's multiclass selfie segmentation on the full frame, and the person mask from it at the models' size.
+     *  Any failure leaves classes null: the pose model's mask and no class borders, as in 0.51. */
+    private void segment(Result r) {
+        if (segBroken) { r.maskNote = "segmentation off"; return; }
+        try {
+            long t0 = System.nanoTime();
+            if (segmenter == null) segmenter = com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenter.createFromOptions(ctx, com.google.mediapipe.tasks.vision.imagesegmenter.ImageSegmenter.ImageSegmenterOptions.builder()
+                    .setBaseOptions(BaseOptions.builder().setModelAssetPath("selfie_multiclass_256x256.tflite").build())
+                    .setRunningMode(RunningMode.IMAGE).setOutputCategoryMask(true).setOutputConfidenceMasks(false).build());
+            ByteBuffer b = ByteBuffer.allocateDirect(r.full.length); b.put(r.full); b.rewind();
+            java.util.Optional<MPImage> cm = segmenter.segment(new ByteBufferImageBuilder(b, r.fw, r.fh, MPImage.IMAGE_FORMAT_RGBA).build()).categoryMask();
+            if (!cm.isPresent()) { r.maskNote = "segmentation gave nothing"; return; }
+            MPImage m = cm.get(); ByteBuffer o = ByteBufferExtractor.extract(m); o.rewind(); int w = m.getWidth(), h = m.getHeight();
+            if (o.remaining() < w * h) { r.maskNote = "segmentation in an unknown format"; return; }
+            byte[] c = new byte[w * h]; o.get(c); Nets.setClasses(r, c, w, h); r.segMs = (System.nanoTime() - t0) / 1_000_000;
+        } catch (Throwable e) { r.classes = null; r.maskNote = "segmentation failed: " + e; if (segmenter == null) segBroken = true; }
+    }
+
     /** The person mask for this frame, from a second pose model run in IMAGE mode (only for key pictures). Any failure only means "no cut-out". */
     private void addMask(Result r, MPImage mp) {
         try {
@@ -175,5 +201,5 @@ final class Landmarks implements java.io.Closeable {
         }
     }
 
-    @Override public void close() { face.close(); pose.close(); if (poseSeg != null) poseSeg.close(); }
+    @Override public void close() { face.close(); pose.close(); if (poseSeg != null) poseSeg.close(); segThread.shutdown(); try { segThread.awaitTermination(3, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } if (segmenter != null) segmenter.close(); }
 }

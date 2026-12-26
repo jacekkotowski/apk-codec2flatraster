@@ -49,6 +49,17 @@ final class FaceLines {
         return in;
     }
 
+    /** head, but only what the camera saw (0.52): the canvas past the picture's edge held the edge's pixels drawn out into stripes. m: picture to
+     *  canvas; the picture is w x h. */
+    static boolean[] seen(boolean[] in, double[] m, int cw, int ch, int w, int h) {
+        double[] v = FacePicture.toPicture(m);
+        for (int y = 0; y < ch; y++) for (int x = 0; x < cw; x++) {
+            double px = v[0] * x + v[1] * y + v[2], py = v[3] * x + v[4] * y + v[5];
+            if (px < 1 || py < 1 || px > w - 2 || py > h - 2) in[y * cw + x] = false;
+        }
+        return in;
+    }
+
     /** The key's coarse colours under the canvas: the colours are sent as corrections to them. */
     static int[] base(int[] key, int w, int h, float[] keyFace, int shape) {
         double[] m = FacePicture.toCanvas(keyFace, shape); if (m == null) return null;
@@ -113,7 +124,7 @@ final class FaceLines {
             if (sh != shape || prev == null) { shape = sh; prev = new byte[cw * ch]; have = false; }
             float[] can = FacePicture.canvas(rgba, ow, oh, m, w, h, cw, ch); byte[] cr = new byte[4 * cw * ch];
             for (int i = 0; i < cw * ch; i++) for (int k = 0; k < 3; k++) cr[4 * i + k] = (byte) Math.max(0, Math.min(255, Math.round(can[3 * i + k])));
-            float[] c = FacePicture.mapPoints(face, m); boolean[] in = head(c, cw, ch, FacePicture.ed(sh)); byte[] mk = new byte[cw * ch];
+            float[] c = FacePicture.mapPoints(face, m); boolean[] in = seen(head(c, cw, ch, FacePicture.ed(sh)), m, cw, ch, w, h); byte[] mk = new byte[cw * ch];
             for (int i = 0; i < mk.length; i++) mk[i] = (byte) (in[i] ? 5 : 4);
             byte[] out = new byte[cw * ch * 2 + 64];
             int r = Exact.encodeInk(cr, cw, ch, mk, cw, ch, prev, have, new byte[4], maxBytes, out);
@@ -147,7 +158,7 @@ final class FaceLines {
             byte[] map = ink.decode(java.util.Arrays.copyOfRange(d, 3, 3 + n)); double[] m = FacePicture.toCanvas(face, sh); int[] base = base(key, w, h, keyFace, sh);
             if (map == null || m == null || base == null) return null;
             if (d[3] == 1) { if (before == null) return null; base = before; }
-            float[] c = FacePicture.mapPoints(face, m); boolean[] in = head(c, cw, ch, ed);
+            float[] c = FacePicture.mapPoints(face, m); boolean[] in = seen(head(c, cw, ch, ed), m, cw, ch, w, h);
             int[] st = sites(map, in, c, cw, ch), sc = d.length > 3 + n ? EdgeColours.decode(java.util.Arrays.copyOfRange(d, 3 + n, d.length), st, base, cw) : null;
             Pic p = new Pic(); p.ref = face; p.m = m; p.cw = cw; p.ch = ch;
             byte[] mk = new byte[cw * ch]; for (int i = 0; i < mk.length; i++) mk[i] = (byte) (in[i] ? 1 : 0);
@@ -162,7 +173,9 @@ final class FaceLines {
             p.wash = Sketch.faceWash(base, mk, cw, ch, lw, sc != null ? st : null, sc);
             byte[] l = Sketch.personInk(lw, mk, c, cw, ch); if (l != null) for (int i = 0; i < l.length; i++) l[i] = (byte) ((l[i] & 255) * 3 / 4); p.line = l != null ? l : new byte[cw * ch];
             float[] a = new float[cw * ch]; for (int i = 0; i < a.length; i++) a[i] = in[i] ? 1 : 0;
-            int r = Math.max(3, ed / 6); Sketch.box(a, cw, ch, 1, r);             // soft towards the inside, so the edge of the canvas is never seen
+            int r = Math.max(3, ed / 6);
+            for (int y = 0; y < ch; y++) for (int x = 0; x < cw; x++) if (x < r || y < r || x >= cw - r || y >= ch - r) a[y * cw + x] = 0;   // nothing left at the canvas's own border (0.52: a wide or turned head was cut straight there)
+            Sketch.box(a, cw, ch, 1, r);             // soft towards the inside, so the edge of the canvas is never seen
             p.alpha = new byte[cw * ch]; for (int i = 0; i < a.length; i++) p.alpha[i] = (byte) Math.round(255 * Math.max(0, Math.min(1, 2 * a[i] - 1)));
             return p;
         }

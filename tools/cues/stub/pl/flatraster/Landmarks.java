@@ -4,7 +4,7 @@ import java.nio.*; import java.nio.file.*;
 /** The computer's stand-in for Landmarks: points, person masks and camera frames of a clip made by tools/cues/prep.py, replayed to the app's own
  *  PuppetEncoder. Clip: 640 x 480 I420, 30 frames a second; the models saw 320 x 240 (nearest pixel, as on the phone). */
 final class Landmarks implements java.io.Closeable {
-    static final class Result { float[] face, body, gaze; byte[] full; int fw, fh; byte[] mask; int mw, mh; String maskNote = "no mask"; byte[] grey; int gw, gh; byte[] rgba; int ow, oh; }
+    static final class Result { float[] face, body, gaze; byte[] full; int fw, fh; byte[] mask; int mw, mh; String maskNote = "no mask"; byte[] grey; int gw, gh; byte[] rgba; int ow, oh; byte[] classes; int cw, ch; java.util.concurrent.Future<Nets.Edges> edges; long segMs; }
     static final class Frame { int frame; long timeMs; }
     static String dir, clip; static final int W = 640, H = 480;
     volatile String mouthErr;
@@ -22,7 +22,10 @@ final class Landmarks implements java.io.Closeable {
         r.face = get(face, f, 60); r.body = get(body, f, 16); if (r.face != null) r.gaze = get(gaze, f, 2);
         if (wantFull) { r.fw = W; r.fh = H; r.full = rgba(f, 1); }
         if (wantMask) { r.mw = 320; r.mh = 240; r.mask = new byte[320 * 240]; for (int i = 0; i < r.mask.length; i++) r.mask[i] = mask.get(f / 5 * r.mask.length + i); r.maskNote = "person mask"; }
-        String nf = System.getProperty("net"); if (nf != null) try (java.io.RandomAccessFile a = new java.io.RandomAccessFile(dir + "/" + nf, "r")) { byte[] b = new byte[480 * 360]; a.seek((long) (f / 5) * b.length); a.readFully(b); Ink.net = b; } catch (java.io.IOException e) { throw new RuntimeException(e); }
+        if (wantMask && wantFull && Nets.on) try (java.io.RandomAccessFile a = new java.io.RandomAccessFile(dir + "/cat.u8", "r")) {     // seg.py's category mask, as the phone gets it
+            byte[] b = new byte[W * H]; a.seek((long) (f / 5) * b.length); a.readFully(b); Nets.setClasses(r, b, W, H);
+            Nets.load(new java.io.FileInputStream(System.getProperty("teed"))); r.edges = Nets.start(r.full, W, H);
+        } catch (java.io.IOException e) { throw new RuntimeException(e); }
         return r;
     }
     private byte[] rgba(int f, int st) {

@@ -18,6 +18,7 @@ echo "== exact picture coder (C against Python)"; python3 flatcode_test.py
 echo "== exact coder in the app classes"; bash exact_test.sh
 echo "== landmark point coder (C against Python)"; python3 points_test.py
 echo "== puppet format in the app classes"; bash puppet_test.sh
+echo "== light nets and rate limit"; bash nets_test.sh > "$T/nets.txt" 2>&1 || { cat "$T/nets.txt"; exit 1; }; tail -1 "$T/nets.txt"
 echo "== file format"; bash frv_test.sh
 echo "== controls page"; node ui_test.js "$(cd .. && pwd)/assets/index.html" "$T" > "$T/ui.txt" || { cat "$T/ui.txt"; exit 1; }; tail -1 "$T/ui.txt"
 echo "== voice: DRED library, resampler, voice track"; bash dred/build.sh > /dev/null

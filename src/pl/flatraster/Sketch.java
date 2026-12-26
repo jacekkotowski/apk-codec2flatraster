@@ -192,7 +192,7 @@ final class Sketch {
             for (int k = 0; k < 3; k++) v[k] = (1 - ay) * ((1 - ax) * g[3 * (y0 * gw + x0) + k] + ax * g[3 * (y0 * gw + x1) + k]) + ay * ((1 - ax) * g[3 * (y1 * gw + x0) + k] + ax * g[3 * (y1 * gw + x1) + k]);
             int i = 3 * (y * w + x); for (int k = 0; k < 3; k++) col[i + k] = v[k];
         }
-        if (rich && sites != null) { diffuseSoft(col, mask, personSide, w, h, edge, sites, sc); return stretch(sat(col, 1.08f)); }
+        if (rich && sites != null) { diffuseSoft(col, mask, personSide, w, h, edge, sites, sc); return stretch(sat(col, 1.08f), personSide ? PIVOT_P : 126); }
         if (sites != null && diffuse(col, px, mask, personSide, w, h, edge, sites, sc)) return sat(col);
         for (int it = 0; it < 3; it++) {                                           // edge-stopped blur (recursive, rows then columns, both ways), wide to narrow
             float a = (float) Math.exp(-Math.sqrt(2) / (2f * c / (1 << it)));
@@ -209,10 +209,12 @@ final class Sketch {
         return sat(col);
     }
 
+    /** The middle of the person's contrast (0.52): at 126 dim faces came out about 10 levels too dark (tools/cues, face colour error 14.2, at 80 11.9). */
+    static float PIVOT_P = 80;
     /** The paper's tint lifts black to about 42 and lowers white to about 205 (tools/cues): taken back before the paint. */
-    private static float[] stretch(float[] col) {
+    private static float[] stretch(float[] col, float mid) {
         for (int i = 0; i + 2 < col.length; i += 3) {                           // the light; the colour keeps its strength, as stronger colour turned dark skin red
-            float y = 0.3f * col[i] + 0.6f * col[i + 1] + 0.1f * col[i + 2], z = 126 + 1.2f * (y - 126), g = Math.max(1, Math.min(1.12f, z / Math.max(1, y)));
+            float y = 0.3f * col[i] + 0.6f * col[i + 1] + 0.1f * col[i + 2], z = mid + 1.2f * (y - mid), g = Math.max(1, Math.min(1.12f, z / Math.max(1, y)));
             for (int k = 0; k < 3; k++) col[i + k] = Math.max(0, Math.min(255, z + g * (col[i + k] - y)));
         }
         return col;
@@ -428,6 +430,8 @@ final class Sketch {
 
     /** Too many triangles turned over (a head turned far from the key): the stiff movement looks better than a folded face. */
     static final int FOLDS_MAX = 6;
+    /** How steeply the person's outline falls past the key picture's side; and how far above its top a cut head goes on, picture pixels, fading. */
+    static float FALL = 1.5f; static final int TOP_FADE = 24;
 
     /** As layer, the person as head and torso, the face's own lines and colours (m.fine) through its own mesh. */
     private static void morphLayer(Key k, float[] face, float[] cam, Morph m, int w, int h, float S, int W, int H, int[] o, byte[] cov) {
@@ -455,7 +459,9 @@ final class Sketch {
                     if (t > 0) { sx += t * (Bi[0] * x + Bi[1] * y + Bi[2] - sx); sy += t * (Bi[3] * x + Bi[4] * y + Bi[5] - sy); }
                 }
                 long px = Math.round(sx * 65536), py = Math.round(sy * 65536); boolean in = px >= 0 && py >= 0 && px <= lim && py <= limY;
+                if (px < 0 || px > lim) py -= (long) (FALL * (px < 0 ? -px : px - lim));   // past the side the outline falls away like a shoulder (0.52: a cut shoulder ran on level, a tilt made it a wedge across the room)
                 int ix = (int) Math.max(0, Math.min(lim, px)), iy = (int) Math.max(0, Math.min(limY, py)), a = bilB(k.alpha, w, ix, iy);
+                if (py < 0) a = (int) Math.max(0, a + a * (py >> 8) / (TOP_FADE << 8));
                 if (a > 0) {
                     c = mix2(c, in ? bil(k.person, w, ix, iy) : along(k.person, w, ix, iy, py < 0 || py > limY), a);
                     if (in && a < 255) ink = bilB(k.line, w, ix, iy);
