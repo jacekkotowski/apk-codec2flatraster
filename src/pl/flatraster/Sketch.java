@@ -402,7 +402,7 @@ final class Sketch {
     /** The morph (Sketch detail Rich): the person moved in two parts, head and torso, joined smoothly over the neck, instead of as one stiff
      *  piece, and over it the face's own lines and colours moved by the triangle mesh of the face points (PuppetDraw.field). refBody: the key's body points; body: the present ones; fine: the face as last sent,
      *  fineWas the one before, which fades out (fineFade of 256 is the new one); gaze: where the pupils are now, or null. */
-    static final class Morph { float[] refBody, body, gaze; FaceLines.Pic fine, fineWas; int fineFade = 256; }
+    static final class Morph { float[] refBody, body, gaze, face; /* face: where the person of a key that fades out is (0.56) */ FaceLines.Pic fine, fineWas; int fineFade = 256; }
 
     /** As frame, with the morph for the key (m) and the key before (mWas), or nulls for the stiff drawing. */
     static int[] frame(Key k, float[] face, float[] cam, Key was, float[] wasCam, int fade, Morph m, Morph mWas, int w, int h) {
@@ -411,7 +411,7 @@ final class Sketch {
         if (m == null) layer(k, face, cam, w, h, S, W, H, o, cov); else morphLayer(k, face, cam, m, w, h, S, W, H, o, cov);
         if (was != null && fade < 256) {
             int[] o2 = new int[W * H]; byte[] cov2 = new byte[W * H];
-            if (mWas == null) layer(was, face, wasCam, w, h, S, W, H, o2, cov2); else morphLayer(was, face, wasCam, mWas, w, h, S, W, H, o2, cov2);
+            if (mWas == null) layer(was, face, wasCam, w, h, S, W, H, o2, cov2); else morphLayer(was, mWas.face, wasCam, mWas, w, h, S, W, H, o2, cov2);
             for (int i = 0; i < o.length; i++) { o[i] = mix2(o2[i], o[i], fade); int c2 = (cov2[i] & 255) * (256 - fade) >> 8; if (c2 > (cov[i] & 255)) cov[i] = (byte) c2; }
         }
         FaceLines.Pic fp = m != null ? m.fine : null;
@@ -443,6 +443,7 @@ final class Sketch {
         }
         FaceLines.Pic[] fp = {m.fine, m.fineFade < 256 ? m.fineWas : null}; float[][][] G = new float[2][][];
         for (int j = 0; j < 2; j++) if (fp[j] != null && face != null && PuppetDraw.folds(fp[j].ref, face) <= FOLDS_MAX) G[j] = PuppetDraw.field(w, h, fp[j].ref, null, face, null, 1, false);
+        if (k.person != null && face == null) Ti = Ro;                          // a person with no face goes with the room (0.56)
         double[][] stiff = new double[2][]; for (int j = 0; j < 2; j++) if (fp[j] != null && face != null && G[j] == null) stiff[j] = invert(similarity(fp[j].ref, face));
         double fx0 = 1e9, fy0 = 1e9, fx1 = -1e9, fy1 = -1e9;                      // where the face canvas can be: the face's box and an eye distance and more round it
         if (face != null) { for (int i = 0; i < 60; i += 2) { fx0 = Math.min(fx0, face[i]); fx1 = Math.max(fx1, face[i]); fy0 = Math.min(fy0, face[i + 1]); fy1 = Math.max(fy1, face[i + 1]); } double r = Math.max(fx1 - fx0, fy1 - fy0); fx0 -= r; fx1 += r; fy0 -= r; fy1 += r; }

@@ -4,10 +4,10 @@ import java.nio.*; import java.nio.file.*;
 /** The computer's stand-in for Landmarks: points, person masks and camera frames of a clip made by tools/cues/prep.py, replayed to the app's own
  *  PuppetEncoder. Clip: 640 x 480 I420, 30 frames a second; the models saw 320 x 240 (nearest pixel, as on the phone). */
 final class Landmarks implements java.io.Closeable {
-    static final class Result { float[] face, body, gaze; byte[] full; int fw, fh; byte[] mask; int mw, mh; String maskNote = "no mask"; byte[] grey; int gw, gh; byte[] rgba; int ow, oh; byte[] classes; int cw, ch; java.util.concurrent.Future<Nets.Edges> edges; long segMs; }
+    static final class Result { boolean pending; float[] face, body, gaze; byte[] full; int fw, fh; byte[] mask; int mw, mh; String maskNote = "no mask"; byte[] grey; int gw, gh; byte[] rgba; int ow, oh; byte[] classes; int cw, ch; java.util.concurrent.Future<Nets.Edges> edges; long segMs; }
     static final class Frame { int frame; long timeMs; }
     static String dir, clip; static final int W = 640, H = 480;
-    volatile String mouthErr; boolean wantPerson = true;
+    volatile String mouthErr; boolean wantPerson = true, later; void finish(Result r) { r.pending = false; }
     private final FloatBuffer face, body, gaze; private final MappedByteBuffer mask, yuv;
     Landmarks(android.content.Context c) {
         try { face = fl("face.f32"); body = fl("body.f32"); gaze = fl("gaze.f32"); mask = map(Paths.get(dir, System.getProperty("mask", "mask.u8"))); yuv = map(Paths.get(clip)); } catch (java.io.IOException e) { throw new RuntimeException(e); }
@@ -24,7 +24,7 @@ final class Landmarks implements java.io.Closeable {
         if (wantMask && (wantPerson || r.face != null)) { r.mw = 320; r.mh = 240; r.mask = new byte[320 * 240]; for (int i = 0; i < r.mask.length; i++) r.mask[i] = mask.get(f / 5 * r.mask.length + i); r.maskNote = "person mask"; }
         if (wantMask && wantFull && Nets.on) try (java.io.RandomAccessFile a = new java.io.RandomAccessFile(dir + "/cat.u8", "r")) {     // seg.py's category mask, as the phone gets it
             byte[] b = new byte[W * H]; a.seek((long) (f / 5) * b.length); a.readFully(b); if (wantPerson || r.face != null) Nets.setClasses(r, b, W, H);
-            Nets.load(new java.io.FileInputStream(System.getProperty("teed"))); r.edges = Nets.start(r.full, W, H);
+            Nets.load(new java.io.FileInputStream(System.getProperty("teed"))); r.edges = Nets.start(r.full, W, H); r.pending = later;
         } catch (java.io.IOException e) { throw new RuntimeException(e); }
         return r;
     }

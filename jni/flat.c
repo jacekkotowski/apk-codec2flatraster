@@ -186,6 +186,12 @@ static inline uint8_t inFocus(const Flat *f, int sx, int sy) {
 }
 const uint8_t *flat_labels(const Flat *f) { return f->out; }
 int flat_colors(const Flat *f) { return f->k; }
+int flat_copy_picture(Flat *to, const Flat *from) {
+    if (to->w != from->w || to->h != from->h || to->k != from->k) return 0;
+    memcpy(to->out, from->out, (size_t)to->w * (size_t)to->h);
+    memcpy(to->py, from->py, sizeof to->py); memcpy(to->pu, from->pu, sizeof to->pu); memcpy(to->pv, from->pv, sizeof to->pv);
+    return 1;
+}
 
 void flat_load_rgb(Flat *f, const uint8_t *rgb) {
     int n = f->w * f->h;

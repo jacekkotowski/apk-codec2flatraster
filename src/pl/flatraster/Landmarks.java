@@ -31,7 +31,7 @@ final class Landmarks implements java.io.Closeable {
     private byte[] rgba = new byte[0];
 
     /** Points of one frame in picture fractions (x, y in 0..1): face = 60 floats, body = 16 floats; null when not found. */
-    static final class Result { float[] face, body, gaze; byte[] full; int fw, fh; /* Rich: the pupils (FaceLines.gaze), and the camera frame at up to FULL pixels, for lines and colours */ byte[] mask; int mw, mh; /* person mask at the size given to the models: 1 = person */ String maskNote = "pose model gave no mask"; byte[] classes; int cw, ch; java.util.concurrent.Future<Nets.Edges> edges; long segMs; /* 0.52, full pictures with the light nets: hair 1, body skin 2, face skin 3, clothes 4, other 5; the edge net's answer */ byte[] grey; int gw, gh; /* 80 wide grey picture of the frame (the background shift) */ byte[] rgba; int ow, oh; /* the frame as the models saw it (face picture and album); valid until the next detect */ }
+    static final class Result { boolean pending, room; private java.util.concurrent.Future<?> seg; private MPImage mp; /* 0.56: finish() is still to come */ float[] face, body, gaze; byte[] full; int fw, fh; /* Rich: the pupils (FaceLines.gaze), and the camera frame at up to FULL pixels, for lines and colours */ byte[] mask; int mw, mh; /* person mask at the size given to the models: 1 = person */ String maskNote = "pose model gave no mask"; byte[] classes; int cw, ch; java.util.concurrent.Future<Nets.Edges> edges; long segMs; /* 0.52, full pictures with the light nets: hair 1, body skin 2, face skin 3, clothes 4, other 5; the edge net's answer */ byte[] grey; int gw, gh; /* 80 wide grey picture of the frame (the background shift) */ byte[] rgba; int ow, oh; /* the frame as the models saw it (face picture and album); valid until the next detect */ }
 
     Landmarks(Context ctx) {
         this.ctx = ctx;
@@ -47,6 +47,8 @@ final class Landmarks implements java.io.Closeable {
     /** False: nobody was there just now, so a key picture's frame is not searched for a person's outline unless its own face is found (0.53: 370 ms on
      *  the owner's phone for each key of a pan). */
     boolean wantPerson = true;
+    /** True: a full picture's nets are started and not waited for (Result.pending, finish), so the pictures after it are not held up (0.56). */
+    boolean later;
     /** wantFull: the full frame too (a key picture or a face refresh). */
     Result detect(Image img, int rotation, boolean mirror, long timeMs, boolean wantMask, boolean wantFull) {
         int sw = img.getWidth(), sh = img.getHeight();
@@ -90,11 +92,18 @@ final class Landmarks implements java.io.Closeable {
             for (int i = 0; i < PuppetDraw.BODY; i++) { NormalizedLandmark q = l.get(PuppetDraw.BODY_IDX[i]); r.body[2 * i] = q.x(); r.body[2 * i + 1] = q.y(); }
         }
         if (wantMask && !wantPerson && r.face != null && wantFull && Nets.on) seg = segThread.submit(() -> segment(r));   // somebody after all
-        if (seg != null) try { seg.get(); } catch (Exception e) { r.maskNote = "segmentation failed: " + e; }
-        if (wantMask && !wantPerson && r.face == null) r.maskNote = "room only";
-        else if (wantMask && r.classes == null) { String n = r.maskNote; addMask(r, mp); if (seg != null) r.maskNote += " (" + n + ")"; }
-        r.rgba = rgba; r.ow = ow; r.oh = oh;                              // not a copy: the encoder uses it before the next frame (MainActivity calls cameraFrame, then encode)
+        r.room = wantMask && !wantPerson && r.face == null; r.rgba = rgba; r.ow = ow; r.oh = oh;   // not a copy: the encoder uses it before the next frame (MainActivity calls cameraFrame, then encode)
+        r.seg = seg; r.mp = mp;
+        if (later && wantMask && r.edges != null) { r.rgba = rgba.clone(); r.pending = true; } else if (wantMask) finish(r);
         return r;
+    }
+
+    /** The rest of a full picture's result: waits for the segmentation; without it the person mask of the pose model. On any one thread. */
+    void finish(Result r) {
+        java.util.concurrent.Future<?> seg = r.seg; MPImage mp = r.mp; r.seg = null; r.mp = null; r.pending = false;
+        if (seg != null) try { seg.get(); } catch (Exception e) { r.maskNote = "segmentation failed: " + e; }
+        if (r.room) r.maskNote = "room only";
+        else if (r.classes == null) { String n = r.maskNote; addMask(r, mp); if (seg != null) r.maskNote += " (" + n + ")"; }
     }
 
     /** The mouth between pictures (0.42.1, MouthTrack): the frame as the model takes it, made on the camera thread (the Image is only valid there),

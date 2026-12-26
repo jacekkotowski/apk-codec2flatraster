@@ -223,7 +223,13 @@ public class MainActivity extends Activity implements CameraSource.Listener {
     }
 
     /** The status line's encoder text, live (the Puppet encoder reports whether it found the person mask). */
-    private String describeEncoder() { PictureEncoder en = enc; String s = en != null ? en.describe() : encoderInfo; return s == null || s.isEmpty() ? s : version() + Player.lastPlay + ", " + s; }
+    private String describeEncoder() { PictureEncoder en = enc; String s = en != null ? en.describe() : encoderInfo; return s == null || s.isEmpty() ? s : version() + lastPlay() + ", filter " + Math.round(filterMs) + " ms, screen " + Math.round(screenMs) + " ms, " + s; }
+    /** The last playback's speed, kept when the app is closed (0.56). */
+    private String lastPlay() {
+        android.content.SharedPreferences sp = getPreferences(MODE_PRIVATE); String l = Player.lastPlay;
+        if (l.isEmpty()) return Player.lastPlay = sp.getString("lastPlay", ""); if (!l.equals(savedPlay)) { savedPlay = l; sp.edit().putString("lastPlay", l).apply(); } return l;
+    }
+    private String savedPlay;
     private String versionText;
     private String version() {
         if (versionText == null) try { versionText = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { versionText = "?"; }
@@ -281,10 +287,11 @@ public class MainActivity extends Activity implements CameraSource.Listener {
             lastCamNs = timeNs;
             Flat.setTrack(flat, palSec < 0 ? trackThr : 0, 2); // palSec -1: a new palette every picture, matched to the previous colours
             faceCount = nFaces;
+            long f0 = System.nanoTime();
             int r = Flat.process(flat, p[0].getBuffer(), p[0].getRowStride(), p[1].getBuffer(), p[2].getBuffer(), p[1].getRowStride(), p[1].getPixelStride(),
                     img.getWidth(), img.getHeight(), rotation, mirror, smooth, HOLD[cleanLvl - 1], cleanLvl, ignoreLvl, i420, argb);
             if (r < 0) return;
-            joinInfo = Flat.gatherInfo(flat);
+            joinInfo = Flat.gatherInfo(flat); long f1 = System.nanoTime(); filterMs += ((f1 - f0) / 1e6f - filterMs) / 8;
             cameraOn = true;
             if (r == 1) { // the palette was just rebuilt, by the timer or because the scene stopped fitting it
                 lastPalNs = timeNs;
@@ -306,8 +313,10 @@ public class MainActivity extends Activity implements CameraSource.Listener {
             copy = argb.clone(); w = fw; h = fh;
         }
         if (fail != null) { final String f = fail; runOnUiThread(() -> { stopRecording(); notice = f; }); }
-        show(copy, w, h, 0);
+        long s0 = System.nanoTime(); show(copy, w, h, 0); screenMs += ((System.nanoTime() - s0) / 1e6f - screenMs) / 8;
     }
+    /** How long the filter and the enlarging for the screen take for a picture, for the status line (0.56): about the last eight. */
+    private volatile float filterMs, screenMs;
 
     /** Draws a picture on the screen. Smooth: enlarged here so that borders between colours run as smooth lines (jni/smooth.c);
      *  otherwise as it is, with hard pixel edges. tol: 0 for the filter's own picture, about 40 for one decoded from video,

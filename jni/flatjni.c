@@ -7,6 +7,12 @@
 
 JNIEXPORT jlong JNICALL F(create)(JNIEnv *e, jclass c, jint w, jint h, jint colors) { return (jlong)(intptr_t)flat_create(w, h, colors); }
 JNIEXPORT void JNICALL F(destroy)(JNIEnv *e, jclass c, jlong h) { if (h) flat_destroy(H(h)); }
+JNIEXPORT jlong JNICALL F(snapshot)(JNIEnv *e, jclass c, jlong to, jlong h, jint w, jint hh) {   /* a handle holding a copy of the present picture (to, or a new one for 0); 0: no memory */
+    if (!h) return to;
+    Flat *t = to ? H(to) : flat_create(w, hh, flat_colors(H(h)));
+    if (t && !flat_copy_picture(t, H(h))) { flat_destroy(t); t = NULL; }
+    return (jlong)(intptr_t)t;
+}
 JNIEXPORT void JNICALL F(reset)(JNIEnv *e, jclass c, jlong h) { if (h) flat_reset(H(h)); }
 JNIEXPORT void JNICALL F(setFocus)(JNIEnv *e, jclass c, jlong h, jintArray rects, jint count, jint coarse) {
     if (!h) return;

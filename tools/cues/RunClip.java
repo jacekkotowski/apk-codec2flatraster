@@ -6,6 +6,7 @@ import java.io.*; import java.nio.*; import java.nio.file.*; import java.util.*;
 public class RunClip {
     public static void main(String[] a) throws Exception {
         int w = Integer.getInteger("w", 480), h = Integer.getInteger("h", 360), W = 640, H = 480, fb = W * H * 3 / 2; Landmarks.clip = a[0]; Landmarks.dir = a[1];
+        try { PuppetEncoder.class.getDeclaredField("holdPictures").setInt(null, Integer.getInteger("hold", 2)); } catch (NoSuchFieldException old) { }   // 0.56: a full picture takes two pictures, as on the phone
         boolean rich = a[3].equals("rich"); int one = (int) (Files.size(Paths.get(a[0])) / fb), n = one * Integer.getInteger("loops", 1);   // -Dloops=3: the clip over and over (the rate limit)
         try { PuppetEncoder.class.getDeclaredField("richDetail").setBoolean(null, rich); FrvWriter.class.getDeclaredField("puppetVersion").setInt(null, rich ? 9 : 8); } catch (NoSuchFieldException old) { if (rich) throw old; }   // 0.50 has neither
         for (String s : System.getProperty("set", "").split(",")) if (s.contains("=")) { String[] k = s.split("="); String[] c = k[0].split("\\."); java.lang.reflect.Field q = Class.forName("pl.flatraster." + c[0]).getDeclaredField(c[1]); if (q.getType() == float.class) q.setFloat(null, Float.parseFloat(k[1])); else if (q.getType() == boolean.class) q.setBoolean(null, k[1].equals("true")); else q.setInt(null, Integer.parseInt(k[1])); }
@@ -15,11 +16,12 @@ public class RunClip {
             FrvWriter wr = new FrvWriter(out, FrvWriter.PUPPET, w, h, FrvReader.BITSTREAM, 9);
             PuppetEncoder en = new PuppetEncoder(null, fl, w, h, 10, (t, ms, d) -> { long b0 = wr.bytes; wr.write(t, ms, d, 0, d.length); by[t] += wr.bytes - b0; cnt[t]++; if (t != 5 && t != 8) log.append(ms + ":" + t + "=" + d.length + " "); });
             byte[] fr = new byte[fb]; ByteBuffer y = ByteBuffer.allocateDirect(W * H), u = ByteBuffer.allocateDirect(W * H / 4), v = ByteBuffer.allocateDirect(W * H / 4);
-            long enc = 0; int pics = 0;
+            long enc = 0; int pics = 0, lost = Integer.getInteger("lost", 0), keys = 0, gone = 0;
             for (int i = 0; i < n; i++) {
                 if (i % one == 0) rf.seek(0); rf.readFully(fr); y.clear(); y.put(fr, 0, W * H).flip(); u.clear(); u.put(fr, W * H, W * H / 4).flip(); v.clear(); v.put(fr, W * H * 5 / 4, W * H / 4).flip();
                 long t = i * 1000L / 30; android.media.Image im = new android.media.Image(i % one);
                 if (i % 5 != 0) { en.mouthFrame(im, 0, false, t, false); Thread.sleep(1); Flat.gather(fl, y, W, u, v, W / 2, 1, W, H, 0, false); continue; }
+                if (lost > 0 && cnt[2] > keys) { if (++gone >= lost) { keys = cnt[2]; gone = 0; } continue; }   // up to 0.55 the phone took no pictures while it made a full one: -Dlost=2
                 Flat.process(fl, y, W, u, v, W / 2, 1, W, H, 0, false, 2, 12, 1, 0, i420, argb);
                 long t0 = System.nanoTime(); en.cameraFrame(im, 0, false, t); en.encode(i420, t); enc += System.nanoTime() - t0; pics++;
             }

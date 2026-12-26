@@ -34,7 +34,7 @@ public class PanTest {
         }
         Landmarks.clip = dir + "/c.yuv"; Landmarks.dir = dir; PuppetEncoder.richDetail = true; FrvWriter.puppetVersion = 9; PuppetEncoder.limitBps = limit; File out = new File(dir, "o.frv");
         long fl = Flat.create(w, h, 8); Flat.setRound(fl, 1); Flat.setTrack(fl, 0, 2); byte[] i420 = new byte[w * h * 3 / 2]; int[] argb = new int[w * h];
-        FrvWriter wr = new FrvWriter(out, FrvWriter.PUPPET, w, h, FrvReader.BITSTREAM, 9); PuppetEncoder en = new PuppetEncoder(null, fl, w, h, 10, (ty, ms, d) -> wr.write(ty, ms, d, 0, d.length));
+        FrvWriter wr = new FrvWriter(out, FrvWriter.PUPPET, w, h, FrvReader.BITSTREAM, 9); PuppetEncoder en = new PuppetEncoder(null, fl, w, h, 10, (ty, ms, d) -> wr.write(ty, ms, d, 0, d.length)); taken = n;
         try (RandomAccessFile rf = new RandomAccessFile(dir + "/c.yuv", "r")) {
             byte[] fr = new byte[FB]; ByteBuffer y = ByteBuffer.allocateDirect(W * H), u = ByteBuffer.allocateDirect(W * H / 4), v = ByteBuffer.allocateDirect(W * H / 4);
             for (int i = 0; i < n; i++) {
@@ -47,6 +47,12 @@ public class PanTest {
     /** A smooth texture defined everywhere (PuppetTest's). */
     static double texture(double x, double y) { double gx = (x + 60) / 5, gy = (y + 60) / 5; int ix = (int) Math.floor(gx), iy = (int) Math.floor(gy); double ax = gx - ix, ay = gy - iy; return (1 - ay) * ((1 - ax) * grid(ix, iy) + ax * grid(ix + 1, iy)) + ay * ((1 - ax) * grid(ix, iy + 1) + ax * grid(ix + 1, iy + 1)); }
     private static int grid(int x, int y) { int q = x * 73856093 ^ y * 19349663; q ^= q >>> 13; q *= 0x5bd1e995; q ^= q >>> 15; return 90 + (q & 0xffff) % 130; }
+    static int taken;
+    /** Every picture taken has its points in the file, once against its key; at each full picture but the first also against the one before. */
+    static boolean whole(FrvReader r) {
+        List<Long> pts = new ArrayList<>(), ks = keys(r); for (FrvReader.Packet p : r.packets) if (p.type == FrvWriter.POINTS) pts.add(p.timeMs);
+        boolean ok = pts.size() == taken + ks.size() - 1 && !ks.isEmpty() && ks.get(0) == 0; for (int i = 1; i < pts.size(); i++) ok &= pts.get(i) >= pts.get(i - 1) && pts.get(i) - pts.get(i - 1) < 170; return ok;
+    }
     static List<Long> keys(FrvReader r) { List<Long> k = new ArrayList<>(); for (FrvReader.Packet p : r.packets) if (p.type == FrvWriter.KEY) k.add(p.timeMs); return k; }
     static double ramp(double t, double a, double b, double from, double to) { return t <= a ? from : t >= b ? to : from + (to - from) * (t - a) / (b - a); }
     static int moved(FrvReader r) { Points pd = new Points(PuppetDraw.SIZES_RICH, true); int n = 0; for (FrvReader.Packet p : r.packets) { if (p.type == FrvWriter.KEY) pd.reset(); if (p.type != FrvWriter.POINTS) continue; int[] pr = new int[4], u = new int[pd.points * 2]; if (!pd.decode(p.data, pr, u)) continue;
@@ -54,6 +60,7 @@ public class PanTest {
 
     public static void main(String[] a) throws Exception {
         System.loadLibrary("flat"); System.setProperty("teed", a[0]); String d = a[1]; View none = t -> 0;
+        PuppetEncoder.holdPictures = 2;                                     // a full picture takes as long as two pictures, as on the phone (0.56)
         FrvReader still = run(d, 5, none, t -> true, none, 0); int base = keys(still).size();
         check(base == 1 && moved(still) == 0, "a still person: one full picture in 5 s, the room never moves (" + base + ", " + moved(still) + ")");
         FrvReader blink = run(d, 5, none, t -> t % 1.6 < 0.6, none, 0);
@@ -64,11 +71,25 @@ public class PanTest {
             View pan = t -> t < 5 ? ramp(t, 2, 3.2, 0, 900) : ramp(t, 6, 7.2, 900, 0); FrvReader r = run(d, 9, pan, t -> Math.abs(pan.at(t)) < 260, none, limit); List<Long> k = keys(r);
             boolean away = false, back = false; for (long q : k) { away |= q >= 2300 && q <= 4400; back |= q >= 6700 && q <= 8200; }
             check(away && back, (limit > 0 ? "limit 10 kbit/s: " : "no limit: ") + "a full picture soon after the camera has turned away (2 to 3.2 s) and after it is back (6 to 7.2 s): " + k);
+            check(whole(r), "the pictures taken while a full one is made have their points too, no gap (" + taken + " pictures)");
             check(k.size() <= 9, "not more than 9 full pictures in 9 s with two turns (" + k.size() + ")");
             PuppetPlayback pb = new PuppetPlayback(r); int[] f = pb.frameAt(5500); int skin = 0;
             for (int i = 0; i < f.length; i++) { int c = f[i], lu = (c >> 16 & 255) + (c >> 8 & 255) + (c & 255); if (i > f.length * 3 / 4 && Math.abs(i % pb.outW - pb.outW / 2) < pb.outW / 6 && lu < 230) skin++; }
             check(f != null && skin < f.length / 60, "the person is gone from the drawn picture 2.3 s after the turn (" + skin + " dark shoulder pixels of " + f.length / 12 + ")");
             pb.close();
+        }
+        {   // the full pictures on their own thread in real time, and a recording stopped while one is made
+            PuppetEncoder.holdPictures = -1; View pan = t -> ramp(t, 1, 2.2, 0, 900); FrvReader r = run(d, 3.5, pan, t -> t < 1.4, none, 0);
+            check(whole(r) && keys(r).size() >= 2, "full pictures made in their own time: nothing lost (" + taken + " pictures, full ones at " + keys(r) + ")");
+            PuppetEncoder.holdPictures = 50; r = run(d, 1, none, t -> true, none, 0); check(whole(r) && keys(r).size() == 1, "stopped while a full picture is made: it and the " + taken + " pictures are in the file"); PuppetEncoder.holdPictures = 2;
+        }
+        {   // the room keeps its pace when too little of the old room is left to measure (0.56), and movements add up
+            View pan = t -> ramp(t, 1.05, 2.4, 0, 900); FrvReader r = run(d, 2.5, pan, t -> t < 1.4, none, 0); double back = 0, was = 0; Points pd = new Points(PuppetDraw.SIZES_RICH, true);
+            for (FrvReader.Packet p : r.packets) { if (p.type == FrvWriter.KEY) { pd.reset(); was = 0; } if (p.type != FrvWriter.POINTS) continue; int[] pr = new int[4], u = new int[pd.points * 2]; if (!pd.decode(p.data, pr, u)) continue;
+                float[] c = PuppetDraw.camFromUnits(u, ((pr[0] != 0 ? PuppetDraw.SIZES[0] : 0) + (pr[1] != 0 ? PuppetDraw.SIZES[1] : 0)) * 2, w); back = Math.max(back, c[0] - was); was = c[0]; }
+            pd.close(); check(back < 12, "a pan one way: the room never jumps back (most " + Math.round(back) + " px)");
+            float[] m = {20, -7, 0.1f, 1.05f}, n = {-6, 11, -0.04f, 0.97f}, q = {100, 50, 400, 300, 240, 10}, one = PuppetDraw.movePoints(PuppetDraw.movePoints(q, w, h, m), w, h, n), two = PuppetDraw.movePoints(q, w, h, PuppetDraw.then(m, n)); double e = 0; for (int i = 0; i < 6; i++) e = Math.max(e, Math.abs(one[i] - two[i]));
+            check(e < 0.01, "two movements as one: the same places");
         }
         {   // the player: a lost face goes with the room, and none is drawn on a key made without one
             View pan = t -> ramp(t, 1.5, 2.5, 0, 300); FrvReader r = run(d, 2.4, pan, t -> t < 1.8, none, 0); PuppetPlayback pb = new PuppetPlayback(r); int[] f0 = pb.frameAt(1900), f1 = pb.frameAt(2300); double[] c = new double[2];

@@ -106,7 +106,13 @@ final class PuppetPlayback implements java.io.Closeable {
             Seg cur = segs.get(k), was = k > 0 && ms - cur.t < FADE_MS ? segs.get(k - 1) : null; int fade = FADE_MS;
             if (rich && was != null && (sketchKey(cur).person == null || sketchKey(was).person == null)) { fade = ROOM_FADE_MS; if (ms - cur.t >= fade) was = null; }
             float[][] p = pose(cur, ms), q = was != null ? pose(was, ms) : null;
-            if (rich) { lost(cur, p, ms); if (q != null) lost(was, q, ms); }
+            if (rich) {
+                lost(cur, p, ms);
+                if (q != null) {                                               // 0.56: the picture before goes on with the present one: its room by the same movement, its person by the same points
+                    if (p[0] == null && fade > ROOM_FADE_MS) { fade = ROOM_FADE_MS; if (ms - cur.t >= fade) { was = null; q = null; } }
+                    if (q != null) { q[2] = PuppetDraw.then(q[2], p[2]); lost(was, q, ms); if (p[0] != null) { q[0] = p[0]; q[1] = p[1]; q[3] = p[3]; } }
+                }
+            }
             outW = Sketch.outW(w, h); outH = Sketch.outH(w, h);
             return Sketch.frame(sketchKey(cur), p[0], p[2], was != null ? sketchKey(was) : null, q != null ? q[2] : null, (int) (256 * (ms - cur.t) / fade),
                     rich ? morph(cur, p, ms) : null, rich && was != null ? morph(was, q, ms) : null, w, h);
@@ -148,7 +154,7 @@ final class PuppetPlayback implements java.io.Closeable {
 
     /** What the morph needs of a key at this time (Sketch detail Rich). */
     private static Sketch.Morph morph(Seg s, float[][] p, long ms) {
-        Sketch.Morph m = new Sketch.Morph(); m.refBody = s.refBody; m.body = p[1]; m.gaze = p.length > 3 ? p[3] : null;
+        Sketch.Morph m = new Sketch.Morph(); m.refBody = s.refBody; m.body = p[1]; m.gaze = p.length > 3 ? p[3] : null; m.face = p[0];
         for (FaceLines.Pic f : s.fine) if (f.t <= ms) { m.fineWas = m.fine; m.fine = f; }
         if (m.fine != null && m.fineWas != null) m.fineFade = (int) Math.min(256, 256 * (ms - m.fine.t) / FINE_FADE_MS);
         return m;

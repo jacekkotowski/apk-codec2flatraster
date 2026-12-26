@@ -517,6 +517,13 @@ final class PuppetDraw {
         return out / 256f;
     }
 
+    /** The movement `a` and after it the movement `b`, as one {dx, dy, turn, zoom} (movePoints). */
+    static float[] then(float[] a, float[] b) {
+        if (a == null || isStill(a)) return b; if (b == null || isStill(b)) return a;
+        double co = Math.cos(b[2]) * b[3], si = Math.sin(b[2]) * b[3];
+        return new float[]{(float) (co * a[0] - si * a[1] + b[0]), (float) (si * a[0] + co * a[1] + b[1]), a[2] + b[2], a[3] * b[3]};
+    }
+
     static boolean isStill(float[] m) { return m == null || (Math.abs(m[0]) < 0.05f && Math.abs(m[1]) < 0.05f && Math.abs(m[2]) < 1e-4f && Math.abs(m[3] - 1) < 1e-4f); }
 
     /** Camera movement in the point coder's units (the third object, two points): (CAM_ZERO + dx, CAM_ZERO + dy) in units of width / UNITS, then

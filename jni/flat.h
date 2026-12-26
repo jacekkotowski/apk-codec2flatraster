@@ -103,6 +103,7 @@ void flat_window(const Flat *f, int *left, int *top, int *width, int *height);
 /* Forces a new palette on the next flat_run. */
 void flat_reset(Flat *f);
 
+int flat_copy_picture(Flat *to, const Flat *from);        /* the present picture and its colours only (for the coders); 0 if the sizes differ */
 const uint8_t *flat_labels(const Flat *f);            /* w*h palette indexes */
 int flat_colors(const Flat *f);
 void flat_palette_rgb(const Flat *f, uint8_t *rgb);   /* colors*3 bytes */

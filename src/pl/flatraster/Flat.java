@@ -7,6 +7,9 @@ final class Flat {
     static { System.loadLibrary("flat"); }
     static native long create(int w, int h, int colors);
     static native void destroy(long h);
+    /** Copies the present picture and its colours into the handle `to` (0: a new one of w x h), for a coder that works while the filter goes on
+     *  (0.56). Returns the handle, 0 if there is no memory; only good for Exact, to be destroyed as any other. */
+    static native long snapshot(long to, long h, int w, int height);
     static native void reset(long h);
     /** i420 must hold w*h*3/2 bytes and argb w*h ints. Returns 1 if the palette was rebuilt, -1 if the frame was refused. */
     static native int process(long h, ByteBuffer y, int yStride, ByteBuffer u, ByteBuffer v, int uvStride, int uvPixelStride,
