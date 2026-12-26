@@ -71,6 +71,16 @@ public class FrvTest {
             check(msg != null && msg.contains(c[2]), "version " + c[0] + ", bitstream " + c[1] + " refused: " + msg);
         }
 
+        // files from and to other apps (0.59, Exchange)
+        byte[] got = Exchange.take(new java.io.ByteArrayInputStream(file)); check(java.util.Arrays.equals(got, file), "a recording from outside is taken as it is");
+        String[] why = new String[3]; byte[][] others = {"some other file, long enough for a header".getBytes(), {}, java.util.Arrays.copyOf(file, FrvWriter.HEADER)};
+        for (int i = 0; i < 3; i++) try { Exchange.take(new java.io.ByteArrayInputStream(others[i])); } catch (java.io.IOException e) { why[i] = e.getMessage(); }
+        check(why[0] != null && why[0].contains("not a FlatRaster") && why[1] != null && why[1].contains("empty") && why[2] != null && why[2].contains("nothing"), "other, empty and hollow files are refused: " + String.join("; ", String.valueOf(why[0]), String.valueOf(why[1]), String.valueOf(why[2])));
+        java.util.Set<String> there = new java.util.HashSet<>(java.util.Arrays.asList("rx_a.frv", "rx_a_2.frv"));
+        String[] nm = {Exchange.name("rx_a.frv", there::contains), Exchange.name("../../x/ż ó:1.FRV", there::contains), Exchange.name(null, there::contains), Exchange.name("..frv", there::contains), Exchange.name("a.bin", there::contains)};
+        check(String.join("|", nm).equals("rx_a_3.frv|ż ó_1.frv|received.frv|received.frv|a.bin.frv"), "names: " + String.join("|", nm));
+        int[] sec = {Exchange.radioSeconds(6762), Exchange.radioSeconds(14124), Exchange.radioSeconds(60902)}; check(Math.abs(sec[0] - 104) < 3 && Math.abs(sec[1] - 190) < 3 && Math.abs(sec[2] - 790) < 8 && Exchange.radio(200000).contains("Too large"), "time by radio as the Recorder's sender takes: " + sec[0] + ", " + sec[1] + ", " + sec[2] + " s");
+
         System.out.println(fails == 0 ? "all checks passed" : "FAILED");
         System.exit(fails == 0 ? 0 : 1);
     }

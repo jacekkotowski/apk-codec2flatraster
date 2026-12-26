@@ -177,7 +177,7 @@ const { chromium } = require('playwright');
     await p.addInitScript(() => {
       let files = [1, 2, 3, 4, 5].map(i => ({ name: 'r' + i + '.frv', ms: 20000, size: 1000 * i, codec: 'Puppet' })); window.removed = []; window.cfg = null; window.recNow = false;
       window.Android = { status: () => JSON.stringify({ camera: true, avail: '0,1,2', w: 320, h: 240, rec: window.recNow, ms: 1000 }), list: () => JSON.stringify(files), voiceModes: () => '["best","balanced","small","smallest"]',
-        config: c => { window.cfg = JSON.parse(c) }, newPalette() {}, startRec() {}, stopRec() {}, play() {}, stopPlay() {}, mp4() {}, rename: () => true, share() {},
+        config: c => { window.cfg = JSON.parse(c) }, newPalette() {}, startRec() {}, stopRec() {}, play() {}, stopPlay() {}, mp4() {}, rename: () => true, share() {}, openFile() { window.opened = (window.opened || 0) + 1 }, saveFile(n) { window.savedAs = n },
         remove: n => { window.removed.push(n); files = files.filter(f => f.name !== n) } };
     });
     await p.goto('file://' + process.argv[2]); await p.waitForTimeout(500);
@@ -200,7 +200,11 @@ const { chromium } = require('playwright');
     await p.reload(); await p.waitForTimeout(500);
     r.kept = await p.$$eval('.grp', g => g.filter(x => x.open).map(x => x.id).join(','));
     r.title = await p.textContent('#stitle');
-    await p.click('#selb'); await p.waitForTimeout(400);
+    // 0.59: a file from outside, and a copy where other apps can pick it
+    await p.click('#openb'); await p.evaluate(() => Array.from(document.querySelectorAll('.item')[2].querySelectorAll('button')).find(b => b.textContent === 'More').click()); await p.waitForTimeout(400);
+    r.sub = await p.$$eval('.row.sub button', x => x.map(b => b.textContent).join('/')); await p.screenshot({ path: process.argv[3] + '/ui_files.png' }); await p.click('.row.sub button'); r.files = await p.evaluate(() => [window.opened, window.savedAs]);
+    await p.evaluate(() => Array.from(document.querySelectorAll('.item')[2].querySelectorAll('button')).find(b => b.textContent === 'Less').click());
+    await p.click('#selb'); await p.waitForTimeout(400); r.openHidden = !(await shown('openb'));
     await (await p.$$('.item.pick'))[1].click(); await p.waitForTimeout(400); await (await p.$$('.item.pick'))[3].click(); await p.waitForTimeout(400);
     r.chosen = await p.textContent('#stitle');
     await p.click('#sdel'); await p.waitForTimeout(400); r.q = await p.textContent('#sq');
@@ -210,11 +214,11 @@ const { chromium } = require('playwright');
     await p.evaluate(() => { window.recNow = true }); await p.waitForTimeout(500);
     await p.click('#selb'); await p.waitForTimeout(400); await p.click('#sall'); await p.waitForTimeout(400);
     r.whileRec = [await p.textContent('#stitle'), await p.$$eval('.item.off', x => x.length)];
-    await p.click('#sdone'); await p.waitForTimeout(400);
+    await p.click('#sdone'); await p.waitForTimeout(400); r.openOff = await p.$eval('#openb', b => b.disabled);
     r.buttons = await p.$$eval('.item', it => it.map(d => Array.from(d.querySelectorAll('button')).map(x => x.textContent).join('/')).join(' | '));
     console.log('groups', JSON.stringify(r));
     const want = { folded: 0, rich: [true, true, 10000, true], few: [false, false, 8000, false], puppet: [true, false, false, false, false, true], av1: [false, true, true, true, true], fbox: [false, true], sens: [false, true], st: [true, false, false],
-      cfg: [2, true, true, false], kept: 'g_rec,g_face,g_pup,g_save,g_snd', chosen: '2 of 5 chosen', q: 'Delete 2 recordings (5.9 kB) forever?', cancelled: 0,
+      cfg: [2, true, true, false], kept: 'g_rec,g_face,g_pup,g_save,g_snd', chosen: '2 of 5 chosen', q: 'Delete 2 recordings (5.9 kB) forever?', cancelled: 0, sub: 'Save file/Save MP4/Rename/Delete', files: [1, 'r3.frv'], openHidden: true, openOff: true,
       removed: 'r2.frv,r4.frv', after: '3 recordings, 8.8 kB', whileRec: ['2 of 2 chosen', 1] };
     for (const k in want) if (JSON.stringify(r[k]) !== JSON.stringify(want[k])) errors.push('groups: ' + k + ' is ' + JSON.stringify(r[k]) + ', expected ' + JSON.stringify(want[k]));
     if (!/^Best video · 2\/s · 320 wide · 5 kbps/.test(r.sum)) errors.push('groups: Recording summary ' + r.sum);

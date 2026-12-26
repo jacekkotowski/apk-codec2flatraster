@@ -43,7 +43,7 @@ import pl.dyktafon.VoiceBridge;
 
 /** One screen: the posterized camera picture on top (or at the side), the controls in a WebView. */
 public class MainActivity extends Activity implements CameraSource.Listener {
-    private static final int BG = 0xff1b2430, REQ_PERM = 1;
+    private static final int BG = 0xff1b2430, REQ_PERM = 1, REQ_OPEN = 2;
     /** Landscape picture sizes; portrait swaps them. All even, as the filter and encoders need. */
     static final int[][] SIZES = {{160, 120}, {240, 176}, {320, 240}, {480, 360}};
     /** Clean-up levels 1..3: how far a pixel may drift before it is relabelled, and majority-filter passes. */
@@ -178,6 +178,29 @@ public class MainActivity extends Activity implements CameraSource.Listener {
         stopPlayback();
         if (camera != null) { camera.close(); camera = null; cameraOn = false; }
         super.onPause();
+    }
+
+    /** A file chosen with Open (0.59): checked, then copied into the recordings, where it is the newest. */
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        if (req != REQ_OPEN) { super.onActivityResult(req, res, data); return; }
+        final Uri u = res == RESULT_OK && data != null ? data.getData() : null; if (u == null) return;
+        new Thread(() -> {
+            File t = named("open.part"); // beside the recordings but not in the list, renamed once whole
+            try (java.io.InputStream in = getContentResolver().openInputStream(u)) {
+                if (in == null) throw new java.io.IOException("Android gave no file");
+                byte[] b = Exchange.take(in); try (java.io.FileOutputStream o = new java.io.FileOutputStream(t)) { o.write(b); }
+                File f = named(Exchange.name(displayName(u), n -> named(n).exists()));
+                if (!t.renameTo(f)) throw new java.io.IOException("the file could not be written");
+                notice = "Opened: " + f.getName().replaceAll("\\.frv$", "") + ". It is in the list.";
+            } catch (Exception e) { notice = "Not opened: " + (e.getMessage() == null ? e.toString() : e.getMessage()); }
+            finally { t.delete(); }
+        }, "open").start();
+    }
+    private String displayName(Uri u) {
+        try (android.database.Cursor c = getContentResolver().query(u, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) return c.getString(0);
+        } catch (Exception ignored) {}
+        return null;
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
@@ -656,6 +679,22 @@ public class MainActivity extends Activity implements CameraSource.Listener {
             if (!clean.endsWith(".frv")) clean += ".frv";
             File dst = named(clean);
             return !dst.exists() && named(name).renameTo(dst);
+        }
+        /** Any file from the phone into the recordings (0.59), e.g. one Codec2 Recorder received by radio. */
+        @JavascriptInterface public void openFile() {
+            if (recording) { notice = "Stop the recording first."; return; }
+            runOnUiThread(() -> {
+                try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_OPEN); }
+                catch (android.content.ActivityNotFoundException e) { notice = "This phone has no app to choose files with."; }
+            });
+        }
+        /** A copy of the recording in Download/FlatRaster, where other apps can pick it. */
+        @JavascriptInterface public void saveFile(String name) {
+            final File f = named(name);
+            new Thread(() -> {
+                try { SelfTestRun.toDownloads(MainActivity.this, f.getName(), "application/octet-stream", o -> java.nio.file.Files.copy(f.toPath(), o)); notice = "Saved to Download/FlatRaster: " + f.getName() + ". " + Exchange.radio(f.length()); }
+                catch (Exception e) { notice = "Not saved: " + e.getMessage(); }
+            }, "save").start();
         }
         @JavascriptInterface public void share(String name) {
             runOnUiThread(() -> {

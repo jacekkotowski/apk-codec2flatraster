@@ -171,7 +171,7 @@ button.danger:disabled{background:var(--bg);border-color:var(--line);color:var(-
  </div>
  <div id="shelf">
   <div id="stop">
-  <div id="shead"><span id="stitle">Recordings</span><span id="sbtn"><button id="selb">Select</button></span></div>
+  <div id="shead"><span id="stitle">Recordings</span><span id="sbtn"><button id="openb">Open</button> <button id="selb">Select</button></span></div>
   <div id="sbar" hidden><button id="sall">Select all</button><button id="sdel" class="danger" disabled>Delete</button><button id="sdone">Done</button></div>
   <div id="sconf" hidden><span id="sq"></span><button id="syes" class="danger">Yes, delete forever</button><button id="sno">Cancel</button></div>
   </div>
@@ -253,6 +253,7 @@ fold(folded);
 // Select mode: tick recordings, then delete them together after one question on the page (WebView shows no confirm box).
 function pickMode(on){ picking = on; sel = {}; askBulk = false; renaming = null; confirmDel = null; listKey = '' }
 $('selb').onclick = function(){ pickMode(!picking) };
+$('openb').onclick = function(){ A.openFile() };                            // a recording from outside, e.g. received by radio
 $('sdone').onclick = function(){ pickMode(false) };
 $('sall').onclick = function(){ var all = names.length && names.every(function(n){ return sel[n] }); sel = {}; if (!all) names.forEach(function(n){ sel[n] = true }); askBulk = false; listKey = '' };
 $('sdel').onclick = function(){ askBulk = true; listKey = '' };
@@ -304,7 +305,7 @@ function draw(s){
     listKey = key;
     var box = $('list'); box.textContent = '';
     $('stitle').textContent = items.length ? (picking ? nsel + ' of ' + names.length + ' chosen' : items.length + (items.length === 1 ? ' recording, ' : ' recordings, ') + size(total)) : 'Recordings';
-    $('selb').hidden = picking || !names.length; $('sbar').hidden = !picking; $('sconf').hidden = !(picking && askBulk && nsel);
+    $('openb').hidden = picking; $('openb').disabled = rec; $('selb').hidden = picking || !names.length; $('sbar').hidden = !picking; $('sconf').hidden = !(picking && askBulk && nsel);
     $('sdel').disabled = !nsel; $('sdel').textContent = nsel ? 'Delete ' + nsel : 'Delete';
     $('sall').textContent = names.length && nsel === names.length ? 'Choose none' : 'Choose all';
     var bytes = 0; Object.keys(sel).forEach(function(n){ items.forEach(function(it){ if (it.name === n) bytes += it.size || 0 }) });
@@ -335,6 +336,7 @@ function draw(s){
         d.appendChild(row);
         if (open) {                                                       // the rarer actions, one tap away
           row = document.createElement('div'); row.className = 'row sub';
+          add('Save file', function(){ A.saveFile(it.name) });             // the recording itself, where other apps can pick it
           add('Save MP4', function(){ A.mp4(it.name) }, s.exporting);
           // Rename and Delete ask on the page itself: Android's WebView does not show the browser's prompt and confirm boxes.
           add('Rename', function(){ renaming = renaming === it.name ? null : it.name; renameText = null; confirmDel = null; listKey = '' });

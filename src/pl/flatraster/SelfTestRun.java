@@ -142,8 +142,8 @@ final class SelfTestRun {
 
     // ---- saving to Download/FlatRaster ----
 
-    private interface Body { void write(java.io.OutputStream o) throws Exception; }
-    private static void toDownloads(Context c, String display, String mime, Body body) throws Exception {
+    interface Body { void write(java.io.OutputStream o) throws Exception; }
+    static void toDownloads(Context c, String display, String mime, Body body) throws Exception {
         ContentValues v = new ContentValues();
         v.put(MediaStore.Downloads.DISPLAY_NAME, display); v.put(MediaStore.Downloads.MIME_TYPE, mime); v.put(MediaStore.Downloads.RELATIVE_PATH, "Download/FlatRaster");
         ContentResolver r = c.getContentResolver();
