@@ -79,7 +79,6 @@ public class FrvTest {
         java.util.Set<String> there = new java.util.HashSet<>(java.util.Arrays.asList("rx_a.frv", "rx_a_2.frv"));
         String[] nm = {Exchange.name("rx_a.frv", there::contains), Exchange.name("../../x/ż ó:1.FRV", there::contains), Exchange.name(null, there::contains), Exchange.name("..frv", there::contains), Exchange.name("a.bin", there::contains)};
         check(String.join("|", nm).equals("rx_a_3.frv|ż ó_1.frv|received.frv|received.frv|a.bin.frv"), "names: " + String.join("|", nm));
-        int[] sec = {Exchange.radioSeconds(6762), Exchange.radioSeconds(14124), Exchange.radioSeconds(60902)}; check(Math.abs(sec[0] - 104) < 3 && Math.abs(sec[1] - 190) < 3 && Math.abs(sec[2] - 790) < 8 && Exchange.radio(200000).contains("Too large"), "time by radio as the Recorder's sender takes: " + sec[0] + ", " + sec[1] + ", " + sec[2] + " s");
 
         System.out.println(fails == 0 ? "all checks passed" : "FAILED");
         System.exit(fails == 0 ? 0 : 1);

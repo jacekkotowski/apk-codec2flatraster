@@ -103,6 +103,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        radio = new pl.radiofile.RadioPort(this, radioEvents);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(BG);
         preview = new ImageView(this);
@@ -167,16 +168,18 @@ public class MainActivity extends Activity implements CameraSource.Listener {
     }
 
     @Override protected void onResume() {
-        super.onResume();
+        super.onResume(); inView = true;
         if (has(Manifest.permission.CAMERA)) startCamera();
         else if (!askedPermission) { askedPermission = true; requestPermissions(new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO}, REQ_PERM); }
     }
 
     @Override protected void onPause() {
+        if (radio.busy()) { radio.stop(); notice = "Radio stopped: keep FlatRaster on the screen while it sends or receives."; }
         SelfTestRun.cancel(); // the microphone and the screen-on flag are only good while this screen shows
         stopRecording();
         stopPlayback();
         if (camera != null) { camera.close(); camera = null; cameraOn = false; }
+        inView = false;
         super.onPause();
     }
 
@@ -216,6 +219,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
 
     @SuppressWarnings("deprecation")
     private void startCamera() {
+        if (radio.busy()) return;              // off while the radio works; back when it ends
         if (camera != null) camera.close();
         camera = new CameraSource(this);
         camera.setFps(fps);
@@ -386,6 +390,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
     }
 
     private void startRecording() {
+        if (radio.busy()) { notice = "The radio is working: stop it first."; return; }
         if (SelfTestRun.running()) { notice = "The self-test is running."; return; }
         if (recording) return;
         if (!has(Manifest.permission.CAMERA) || !has(Manifest.permission.RECORD_AUDIO)) {
@@ -428,7 +433,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
 
     /** Starts the self-test or the 30 s test clip. Not while recording or exporting (they use the microphone, the encoder and the processor). The screen stays on meanwhile. */
     private void startTest(boolean clip) {
-        if (SelfTestRun.running()) return;
+        if (SelfTestRun.running() || radio.busy()) return;
         if (recording || exporting) { notice = "Stop the recording or export first."; return; }
         if (clip && !has(Manifest.permission.RECORD_AUDIO)) { notice = "Allow the microphone, then press again."; requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERM); return; }
         stopPlayback();
@@ -452,7 +457,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
     }
 
     private void play(String name) {
-        if (recording) return;
+        if (recording || radio.busy()) return;
         stopPlayback();
         final File f = named(name);
         if (!f.exists()) return;
@@ -471,6 +476,36 @@ public class MainActivity extends Activity implements CameraSource.Listener {
     private void stopPlayback() {
         Player p = player; player = null; playName = null;
         if (p != null) p.stop();
+    }
+
+    /** Files by radio (0.60, radiofile/README.md): sound through the loudspeaker or a cable to any voice radio, and back. */
+    private pl.radiofile.RadioPort radio;      // made in onCreate: it needs the finished activity
+    private final pl.radiofile.RadioPort.Listener radioEvents = new pl.radiofile.RadioPort.Listener() {
+        @Override public void received(String name, byte[] file) {
+            try {
+                if (file.length > 3 && file[0] == 'F' && file[1] == 'R' && file[2] == 'V') {
+                    byte[] b = Exchange.take(new java.io.ByteArrayInputStream(file)); File t = named("radio.part"), f = named(Exchange.name("rx_" + name, n -> named(n).exists()));
+                    try (java.io.FileOutputStream o = new java.io.FileOutputStream(t)) { o.write(b); }
+                    if (!t.renameTo(f)) throw new java.io.IOException("the file could not be written");
+                    notice = "Received by radio: " + f.getName().replaceAll("\\.frv$", "") + ". It is in the list.";
+                } else {
+                    String n = "rx_" + Exchange.clean(name);
+                    SelfTestRun.toDownloads(MainActivity.this, n, "application/octet-stream", o -> o.write(file)); notice = "Received by radio: " + n + ", saved to Download/FlatRaster.";
+                }
+            } catch (Exception e) { notice = "Received a file by radio, but not kept: " + e.getMessage(); }
+        }
+        @Override public void ended(String op, boolean done, String error) {
+            if (error != null) notice = "Radio stopped: " + error; else if (done && op.equals("send")) notice = "Sent. The other side says when it has the whole file.";
+            runOnUiThread(() -> { getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); if (inView && has(Manifest.permission.CAMERA) && camera == null) startCamera(); });
+        }
+    };
+    private boolean inView;
+    /** Makes room for the radio: no playing, no camera (its work would only heat the phone), and the screen stays on. Null when it may start, else why not. */
+    private String radioReady() {
+        if (radio.busy()) return "The radio is working already.";
+        if (recording || exporting || SelfTestRun.running()) return "Stop the recording, export or self-test first.";
+        stopPlayback(); if (camera != null) { camera.close(); camera = null; cameraOn = false; }
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); return null;
     }
 
     /** Saves an ordinary .mp4 copy to Movies/FlatRaster, where the gallery and other apps can see it. */
@@ -543,6 +578,12 @@ public class MainActivity extends Activity implements CameraSource.Listener {
                 }
                 Player p = player;
                 if (p != null) o.put("play", playName).put("pos", p.positionMs).put("dur", p.durationMs).put("drawMs", p.drawn > 0 ? p.drawNs / p.drawn / 1_000_000 : 0).put("slowMs", p.slowNs / 1_000_000).put("drawFps", p.drawn > 0 && p.positionMs > 500 ? p.drawn * 1000.0 / p.positionMs : 0);
+                if (radio.busy()) {
+                    JSONObject r = new JSONObject().put("op", radio.op).put("name", radio.name).put("secs", radio.seconds()).put("total", radio.total).put("route", radio.route).put("vol", radio.volume()).put("level", radio.level).put("sent", radio.sent()).put("frames", radio.frames());
+                    pl.radiofile.RadioFile.Receiver x = radio.receiver();
+                    if (x != null) r.put("mode", x.mode).put("got", x.got).put("needed", x.needed).put("ok", x.framesOk).put("sync", x.sync).put("snr", Float.isFinite(x.snr) ? Math.round(x.snr) : 0);
+                    o.put("radio", r);
+                }
                 o.put("sampling", idleSampling || (a != null && (a.sampling || a.sampleReq))).put("hasNoise", NoiseStore.has(MainActivity.this));
                 String n = notice; notice = null;
                 if (n == null && a != null && a.notice != null) { n = a.notice; a.notice = null; }
@@ -682,17 +723,40 @@ public class MainActivity extends Activity implements CameraSource.Listener {
         }
         /** Any file from the phone into the recordings (0.59), e.g. one Codec2 Recorder received by radio. */
         @JavascriptInterface public void openFile() {
-            if (recording) { notice = "Stop the recording first."; return; }
+            if (recording || radio.busy()) { notice = "Stop the recording or the radio first."; return; }
             runOnUiThread(() -> {
                 try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_OPEN); }
                 catch (android.content.ActivityNotFoundException e) { notice = "This phone has no app to choose files with."; }
             });
         }
+        /** Seconds on air for a recording at a speed of RadioFile with so many percent spare frames; -1: too large. */
+        @JavascriptInterface public double radioSecs(String name, int mode, int extra) {
+            File f = named(name); if (f.length() > pl.radiofile.RadioFile.MAX_FILE) return -1;
+            double[] s = {0}; Thread t = pl.radiofile.RadioFile.thread(() -> s[0] = pl.radiofile.RadioFile.seconds(mode, f.getName().length(), f.length(), Math.max(0, extra)), "radio length");
+            t.start(); try { t.join(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } return s[0];
+        }
+        /** extra: spare frames in percent; -1 repeats until stopped. */
+        @JavascriptInterface public void radioSend(String name, int mode, int extra) {
+            runOnUiThread(() -> {
+                byte[] b; try { b = java.nio.file.Files.readAllBytes(named(name).toPath()); } catch (Exception e) { notice = "Not sent: " + e.getMessage(); return; }
+                if (b.length > pl.radiofile.RadioFile.MAX_FILE) { notice = "Too large to send by radio: 100 kB at most."; return; }
+                String no = radioReady(); if (no != null) { notice = no; return; }
+                radio.send(named(name).getName(), b, mode, Math.max(0, extra), extra < 0);
+            });
+        }
+        @JavascriptInterface public void radioReceive() {
+            runOnUiThread(() -> {
+                if (!has(Manifest.permission.RECORD_AUDIO)) { notice = "Allow the microphone, then press again."; requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERM); return; }
+                String no = radioReady(); if (no != null) { notice = no; return; } radio.receive();
+            });
+        }
+        @JavascriptInterface public void radioTone() { runOnUiThread(() -> { String no = radioReady(); if (no != null) { notice = no; return; } radio.tone(); }); }
+        @JavascriptInterface public void radioStop() { radio.stop(); }
         /** A copy of the recording in Download/FlatRaster, where other apps can pick it. */
         @JavascriptInterface public void saveFile(String name) {
             final File f = named(name);
             new Thread(() -> {
-                try { SelfTestRun.toDownloads(MainActivity.this, f.getName(), "application/octet-stream", o -> java.nio.file.Files.copy(f.toPath(), o)); notice = "Saved to Download/FlatRaster: " + f.getName() + ". " + Exchange.radio(f.length()); }
+                try { SelfTestRun.toDownloads(MainActivity.this, f.getName(), "application/octet-stream", o -> java.nio.file.Files.copy(f.toPath(), o)); notice = "Saved to Download/FlatRaster: " + f.getName(); }
                 catch (Exception e) { notice = "Not saved: " + e.getMessage(); }
             }, "save").start();
         }

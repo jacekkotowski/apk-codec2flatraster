@@ -202,7 +202,7 @@ const { chromium } = require('playwright');
     r.title = await p.textContent('#stitle');
     // 0.59: a file from outside, and a copy where other apps can pick it
     await p.click('#openb'); await p.evaluate(() => Array.from(document.querySelectorAll('.item')[2].querySelectorAll('button')).find(b => b.textContent === 'More').click()); await p.waitForTimeout(400);
-    r.sub = await p.$$eval('.row.sub button', x => x.map(b => b.textContent).join('/')); await p.screenshot({ path: process.argv[3] + '/ui_files.png' }); await p.click('.row.sub button'); r.files = await p.evaluate(() => [window.opened, window.savedAs]);
+    r.sub = await p.$$eval('.row.sub button', x => x.map(b => b.textContent).join('/')); await p.screenshot({ path: process.argv[3] + '/ui_files.png' }); await p.evaluate(() => Array.from(document.querySelectorAll('.row.sub button')).find(b => b.textContent === 'Save file').click()); r.files = await p.evaluate(() => [window.opened, window.savedAs]);
     await p.evaluate(() => Array.from(document.querySelectorAll('.item')[2].querySelectorAll('button')).find(b => b.textContent === 'Less').click());
     await p.click('#selb'); await p.waitForTimeout(400); r.openHidden = !(await shown('openb'));
     await (await p.$$('.item.pick'))[1].click(); await p.waitForTimeout(400); await (await p.$$('.item.pick'))[3].click(); await p.waitForTimeout(400);
@@ -218,12 +218,35 @@ const { chromium } = require('playwright');
     r.buttons = await p.$$eval('.item', it => it.map(d => Array.from(d.querySelectorAll('button')).map(x => x.textContent).join('/')).join(' | '));
     console.log('groups', JSON.stringify(r));
     const want = { folded: 0, rich: [true, true, 10000, true], few: [false, false, 8000, false], puppet: [true, false, false, false, false, true], av1: [false, true, true, true, true], fbox: [false, true], sens: [false, true], st: [true, false, false],
-      cfg: [2, true, true, false], kept: 'g_rec,g_face,g_pup,g_save,g_snd', chosen: '2 of 5 chosen', q: 'Delete 2 recordings (5.9 kB) forever?', cancelled: 0, sub: 'Save file/Save MP4/Rename/Delete', files: [1, 'r3.frv'], openHidden: true, openOff: true,
+      cfg: [2, true, true, false], kept: 'g_rec,g_face,g_pup,g_save,g_snd', chosen: '2 of 5 chosen', q: 'Delete 2 recordings (5.9 kB) forever?', cancelled: 0, sub: 'Send by radio/Save file/Save MP4/Rename/Delete', files: [1, 'r3.frv'], openHidden: true, openOff: true,
       removed: 'r2.frv,r4.frv', after: '3 recordings, 8.8 kB', whileRec: ['2 of 2 chosen', 1] };
     for (const k in want) if (JSON.stringify(r[k]) !== JSON.stringify(want[k])) errors.push('groups: ' + k + ' is ' + JSON.stringify(r[k]) + ', expected ' + JSON.stringify(want[k]));
     if (!/^Best video · 2\/s · 320 wide · 5 kbps/.test(r.sum)) errors.push('groups: Recording summary ' + r.sum);
     if (!/^recording\.\.\.|Play\/Share\/More/.test(r.buttons.split(' | ')[1])) errors.push('groups: per-recording buttons ' + r.buttons);
     await p.screenshot({ path: process.argv[3] + '/ui_groups.png' });
+    await p.close();
+  }
+  // 0.60: a recording by radio: the time on air before, progress while it sends, and receiving
+  {
+    const p = await b.newPage({ viewport: { width: 412, height: 860 }, deviceScaleFactor: 2 }); p.on('pageerror', e => errors.push('radio: ' + e.message));
+    await p.addInitScript(() => { window.radio = undefined; window.did = [];
+      window.Android = { status: () => JSON.stringify({ camera: !window.radio, avail: '0,1,2', w: 320, h: 240, radio: window.radio }), list: () => JSON.stringify([{ name: 'hall.frv', ms: 9800, size: 14124, codec: 'Puppet' }, { name: 'long.frv', ms: 99000, size: 140000, codec: 'Puppet' }]), voiceModes: () => '["best","balanced","small","smallest"]',
+        config() {}, newPalette() {}, startRec() {}, stopRec() {}, play() {}, stopPlay() {}, mp4() {}, rename: () => true, share() {}, remove() {}, openFile() {}, saveFile() {},
+        radioSecs: (n, m, e) => n === 'long.frv' ? -1 : [72, 0, 430, 1900][m] * (1 + e / 100), radioSend: (n, m, e) => window.did.push(['send', n, m, e]), radioReceive: () => window.did.push('receive'), radioTone: () => window.did.push('tone'), radioStop: () => window.did.push('stop') }; });
+    await p.goto('file://' + process.argv[2]); await p.waitForTimeout(500);
+    const r = {}, text = id => p.textContent('#' + id), seen = id => p.$eval('#' + id, e => !!e.offsetParent), tap = (i, t) => p.evaluate(([i, t]) => Array.from(document.querySelectorAll('.item')[i].querySelectorAll('button')).find(b => b.textContent === t).click(), [i, t]);
+    r.closed = await seen('radio'); await tap(1, 'More'); await p.waitForTimeout(400); await tap(1, 'Send by radio'); await p.waitForTimeout(400); r.large = [await p.$eval('#rgo', e => e.disabled), (await text('ri')).slice(0, 9)];
+    await tap(0, 'More'); await p.waitForTimeout(400); await tap(0, 'Send by radio'); await p.waitForTimeout(400); r.before = [await text('rt'), (await text('ri')).slice(0, 19)]; await p.screenshot({ path: process.argv[3] + '/ui_radio1.png' });
+    await p.selectOption('#rmode', '2'); await p.waitForTimeout(100); r.robust = (await text('ri')).slice(0, 13); await p.selectOption('#rmode', '0'); await p.click('#rgo'); await p.click('#rtone');
+    await p.evaluate(() => { window.radio = { op: 'send', name: 'hall.frv', secs: 35, total: 108, sent: 6, frames: 18, route: 'loudspeaker', vol: 40, level: 0 } }); await p.waitForTimeout(500);
+    r.sending = [await text('rt'), await text('ri'), await seen('rgo'), await seen('rstop'), await p.$eval('#rrx', e => e.disabled), await p.$eval('#recb', e => e.disabled)]; await p.screenshot({ path: process.argv[3] + '/ui_radio2.png' }); await p.click('#rstop');
+    await p.evaluate(() => { window.radio = undefined }); await p.waitForTimeout(500); r.back = [await seen('rgo'), (await text('ri')).slice(0, 5)]; await p.click('#rclose'); await p.waitForTimeout(400); r.shut = await seen('radio');
+    await p.click('#rrx'); await p.evaluate(() => { window.radio = { op: 'receive', name: '', secs: 5, total: 0, route: 'microphone', vol: 40, level: 0.4, mode: -1, got: 0, needed: 0, ok: 0, sync: false, snr: 0 } }); await p.waitForTimeout(500); r.listen = await text('rt');
+    await p.evaluate(() => { Object.assign(window.radio, { mode: 0, got: 5, needed: 12, ok: 5, sync: true, snr: 9 }) }); await p.waitForTimeout(500); r.getting = [await text('rt'), await text('ri'), await p.$eval('#rbar', e => e.style.width)]; await p.screenshot({ path: process.argv[3] + '/ui_radio3.png' });
+    await p.evaluate(() => { window.radio = undefined }); await p.waitForTimeout(500); r.end = await seen('radio'); r.did = await p.evaluate(() => window.did); console.log('radio', JSON.stringify(r));
+    const want = { closed: false, large: [true, 'Too large'], before: ['Send hall by radio', '1 min 48 s on air. '], robust: '10 min on air', sending: ['Sending hall: 00:35 of 01:48', 'Frame 6 of 18, loudspeaker. Media volume is 40%: about 75% is best.', false, true, true, true], back: [true, '1 min'], shut: false,
+      listen: 'Listening', getting: ['Receiving: 5 of 12', 'Fast, signal 9 dB, 5 good frames', '42%'], end: false, did: [['send', 'hall.frv', 0, 50], 'tone', 'stop', 'receive'] };
+    for (const k in want) if (JSON.stringify(r[k]) !== JSON.stringify(want[k])) errors.push('radio: ' + k + ' is ' + JSON.stringify(r[k]) + ', expected ' + JSON.stringify(want[k]));
     await p.close();
   }
   // 0.48.7: the line under the clock says nothing of Hold face still or Faces in Puppet, where they do nothing (the owner read "no face" there)

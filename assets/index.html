@@ -70,6 +70,14 @@ button.danger{background:var(--rec);border-color:var(--rec);color:#fff}
 #shead button,#sbar button,#sconf button{min-height:36px;font-size:14px}
 #sbar,#sconf{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:0 0 8px}
 #sbar[hidden],#sconf[hidden]{display:none}
+#radio{border-top:1px solid var(--line);padding:8px 0 10px}
+#radio[hidden]{display:none}
+#rt{font-weight:600;margin-bottom:6px}
+#ri{color:var(--dim);font-size:13px;margin:6px 0 0;min-height:18px}
+#rg{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;margin-top:8px}
+#rg[hidden]{display:none}
+#rb{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+#rb button{min-height:40px}
 #sq{flex:1 1 100%;color:var(--amber);font-size:14px}
 button.danger:disabled{background:var(--bg);border-color:var(--line);color:var(--dim)}
 .item.pick{display:flex;align-items:center;gap:12px;cursor:pointer}
@@ -171,9 +179,13 @@ button.danger:disabled{background:var(--bg);border-color:var(--line);color:var(-
  </div>
  <div id="shelf">
   <div id="stop">
-  <div id="shead"><span id="stitle">Recordings</span><span id="sbtn"><button id="openb">Open</button> <button id="selb">Select</button></span></div>
+  <div id="shead"><span id="stitle">Recordings</span><span id="sbtn"><button id="openb">Open</button> <button id="rrx">Receive</button> <button id="selb">Select</button></span></div>
   <div id="sbar" hidden><button id="sall">Select all</button><button id="sdel" class="danger" disabled>Delete</button><button id="sdone">Done</button></div>
   <div id="sconf" hidden><span id="sq"></span><button id="syes" class="danger">Yes, delete forever</button><button id="sno">Cancel</button></div>
+  <div id="radio" hidden><div id="rt" role="status"></div><div class="meter" aria-hidden="true"><i id="rbar"></i></div><div id="ri"></div>
+   <div id="rg"><label>Speed<select id="rmode"><option value="0">Fast (2.4 kHz wide, like a voice)</option><option value="1">Medium (weaker signal; Codec2 Recorder)</option><option value="2">Robust (weak signal)</option><option value="3">Very robust (very slow)</option></select></label>
+   <label>Spare frames<select id="rex"><option value="25">+25% (few losses)</option><option value="50">+50%</option><option value="100">+100% (half may be lost)</option><option value="-1">Repeat until stopped</option></select></label></div>
+   <div id="rb"><button id="rgo">Send</button><button id="rtone">Test tone</button><button id="rstop" class="danger" hidden>Stop</button><button id="rclose">Close</button></div></div>
   </div>
   <div id="list"></div><div id="empty">No recordings yet.</div>
  </div>
@@ -260,6 +272,36 @@ $('sdel').onclick = function(){ askBulk = true; listKey = '' };
 $('sno').onclick = function(){ askBulk = false; listKey = '' };
 $('syes').onclick = function(){ Object.keys(sel).forEach(function(n){ if (names.indexOf(n) >= 0) A.remove(n) }); var k = Object.keys(sel).length; pickMode(false); say(k + (k === 1 ? ' recording' : ' recordings') + ' deleted') };
 
+// Files by radio (0.60): the panel over the list. radioFor: the recording to send; radioOn: something is running (status().radio).
+var radioFor = null, radioOn = false;
+['rmode','rex'].forEach(function(id){ var d = id === 'rmode' ? '0' : '50', v = d; try { v = localStorage.getItem(id) || d } catch (e) {} $(id).value = v; if (!$(id).value) $(id).value = d;
+  $(id).onchange = function(){ try { localStorage.setItem(id, $(id).value) } catch (e) {} radioSet() } });
+function mins(x){ x = Math.round(x); return x < 100 ? x + ' s' : Math.floor(x / 60) + ' min' + (x % 60 && x < 600 ? ' ' + x % 60 + ' s' : '') }
+function radioSet(){                                                       // before sending: how long it will take
+  if (!radioFor || radioOn) return;
+  var ex = +$('rex').value, t = A.radioSecs(radioFor, +$('rmode').value, ex);
+  $('rt').textContent = 'Send ' + radioFor.replace(/\.frv$/, '') + ' by radio'; $('rbar').style.width = '0';
+  $('ri').textContent = t < 0 ? 'Too large: 100 kB at most.' : (ex < 0 ? 'About ' + mins(A.radioSecs(radioFor, +$('rmode').value, 0)) + ' for one round.' : mins(t) + ' on air.') + " Hold the phone's loudspeaker at the radio's microphone, or use a cable. SSB or analog FM only. The other side presses Receive first. On amateur bands say your call sign before and after.";
+  $('rgo').disabled = t < 0; $('radio').hidden = false;
+}
+function radioShow(r){
+  radioOn = !!r; if (!r && !radioFor) { $('radio').hidden = true; return }
+  $('radio').hidden = false; $('rg').hidden = $('rgo').hidden = $('rtone').hidden = $('rclose').hidden = radioOn; $('rstop').hidden = !radioOn;
+  if (!r) { if (radioShow.was) radioSet(); radioShow.was = false; return }
+  radioShow.was = true; var w = 0, a, b, low = r.vol < 60 ? ' Media volume is ' + r.vol + '%: about 75% is best.' : '';
+  if (r.op === 'receive') {
+    if (r.needed) { a = 'Receiving: ' + r.got + ' of ' + r.needed + (r.got >= r.needed ? ', whole' : ''); w = r.got / r.needed; b = ['Fast','Medium','Robust','Very robust'][r.mode] + ', signal ' + r.snr + ' dB, ' + r.ok + ' good frames' }
+    else { a = r.sync ? 'Signal found' : 'Listening'; w = r.level; b = "Hold the phone's microphone at the radio's loudspeaker, or use a cable. All speeds are found by themselves." }
+  } else if (r.op === 'tone') { a = 'Test tone'; b = 'Set the radio so that this tone does not overdrive it.' + low; w = 1 }
+  else { a = 'Sending ' + r.name.replace(/\.frv$/, '') + ': ' + clock(r.secs * 1000) + (r.total ? ' of ' + clock(r.total * 1000) : ''); w = r.total ? r.secs / r.total : 1; b = 'Frame ' + r.sent + (r.total ? ' of ' + r.frames : '') + ', ' + r.route + '.' + (r.route === 'cable' ? '' : low) }
+  $('rt').textContent = a; $('ri').textContent = b; $('rbar').style.width = Math.round(100 * Math.min(1, w)) + '%'; $('rbar').style.background = 'var(--play)';
+}
+$('rrx').onclick = function(){ radioFor = null; A.radioReceive() };
+$('rgo').onclick = function(){ if (radioFor) A.radioSend(radioFor, +$('rmode').value, +$('rex').value) };
+$('rtone').onclick = function(){ A.radioTone() };
+$('rstop').onclick = function(){ A.radioStop() };
+$('rclose').onclick = function(){ radioFor = null; $('radio').hidden = true };
+
 // What the filter did with the camera's frames for the last picture, and a note where border rounding is left out.
 function joined(s){ return s.joined ? ', ' + (s.joined + 1) + ' camera frames joined' + (s.joinBase ? ' (a sharper earlier one shown)' : '') : '' }
 function tick(){
@@ -273,7 +315,7 @@ function tick(){
   $('samp').disabled = !!s.sampling; $('samp').textContent = s.sampling ? 'Sampling...' : 'Sample noise'; $('nclr').hidden = !s.hasNoise || !!s.sampling;
   $('nst').textContent = s.sampling ? 'Stay silent for 2 s' : s.hasNoise ? 'Sample saved, adapting' : 'Auto, adapting';
   $('vm').style.width = (rec ? Math.round(100 * (s.vad || 0)) : 0) + '%';
-  $('flip').disabled = rec;
+  radioShow(s.radio); $('flip').disabled = rec || radioOn;
   $('round').options[1].textContent = s.roundOff ? 'Rounded (not at this size: it would wipe out eyes)' : 'Rounded'; $('round').options[2].textContent = s.roundOff ? 'Very rounded (not at this size)' : 'Very rounded';
   var av = (s.avail || '').split(',');
   Array.prototype.forEach.call($('codec').options, function(o){ if (o.value !== '-1' && o.value !== '3' && o.value !== '6') o.disabled = av.indexOf(o.value) < 0 });
@@ -285,7 +327,7 @@ function tick(){
     $('enc').textContent = (s.encoder || '') + (s.gain ? ', gain ' + (20 * Math.log10(Math.max(s.gain, 0.01))).toFixed(0) + ' dB' : '') + (s.routed ? ', ' + s.routed : '');
   } else {
     $('clock').textContent = s.play ? clock(s.pos||0) : '00:00';
-    $('rate').textContent = s.exporting ? 'Saving MP4...' : s.play ? 'Playing ' + s.play + (s.drawMs ? ' · ' + (s.drawFps||0).toFixed(0) + ' pictures/s, ' + s.drawMs + ' ms each (slowest ' + s.slowMs + ')' : '') : s.camera ? 'Ready, ' + s.w + ' x ' + s.h + joined(s) : 'Waiting for the camera';
+    $('rate').textContent = s.exporting ? 'Saving MP4...' : s.play ? 'Playing ' + s.play + (s.drawMs ? ' · ' + (s.drawFps||0).toFixed(0) + ' pictures/s, ' + s.drawMs + ' ms each (slowest ' + s.slowMs + ')' : '') : s.camera ? 'Ready, ' + s.w + ' x ' + s.h + joined(s) : radioOn ? 'Radio on, camera off' : 'Waiting for the camera';
     $('lvl').style.width = '0';
   }
   var facesApply = $('codec').value !== '6';   // 0.48.7: Hold face still and Faces do nothing in Puppet (MainActivity.holdOn, focus 0): say nothing of them there
@@ -300,12 +342,12 @@ function draw(s){
   names = items.filter(function(it, i){ return !(rec && i === 0) }).map(function(it){ return it.name });
   Object.keys(sel).forEach(function(n){ if (names.indexOf(n) < 0) delete sel[n] });          // a file gone or being recorded is not chosen
   var nsel = Object.keys(sel).length, total = 0; items.forEach(function(it){ total += it.size || 0 });
-  var key = JSON.stringify(items) + '|' + (s.play||'') + '|' + rec + '|' + !!s.exporting + '|' + renaming + '|' + confirmDel + '|' + picking + '|' + Object.keys(sel).sort().join('/') + '|' + askBulk + '|' + moreOf;
+  var key = JSON.stringify(items) + '|' + (s.play||'') + '|' + rec + '|' + !!s.exporting + '|' + renaming + '|' + confirmDel + '|' + picking + '|' + Object.keys(sel).sort().join('/') + '|' + askBulk + '|' + moreOf + '|' + radioOn;
   if (key !== listKey) {
     listKey = key;
     var box = $('list'); box.textContent = '';
     $('stitle').textContent = items.length ? (picking ? nsel + ' of ' + names.length + ' chosen' : items.length + (items.length === 1 ? ' recording, ' : ' recordings, ') + size(total)) : 'Recordings';
-    $('openb').hidden = picking; $('openb').disabled = rec; $('selb').hidden = picking || !names.length; $('sbar').hidden = !picking; $('sconf').hidden = !(picking && askBulk && nsel);
+    $('openb').hidden = $('rrx').hidden = picking; $('openb').disabled = $('rrx').disabled = rec || radioOn; $('selb').hidden = picking || !names.length; $('sbar').hidden = !picking; $('sconf').hidden = !(picking && askBulk && nsel);
     $('sdel').disabled = !nsel; $('sdel').textContent = nsel ? 'Delete ' + nsel : 'Delete';
     $('sall').textContent = names.length && nsel === names.length ? 'Choose none' : 'Choose all';
     var bytes = 0; Object.keys(sel).forEach(function(n){ items.forEach(function(it){ if (it.name === n) bytes += it.size || 0 }) });
@@ -328,7 +370,7 @@ function draw(s){
       if (!live) {
         var row = document.createElement('div'); row.className = 'row';
         var add = function(label, fn, off){ var x = document.createElement('button'); x.textContent = label; x.onclick = fn; x.disabled = !!off; row.appendChild(x) };
-        if (s.play === it.name) add('Stop', function(){ A.stopPlay() }); else add('Play', function(){ A.play(it.name) }, rec);
+        if (s.play === it.name) add('Stop', function(){ A.stopPlay() }); else add('Play', function(){ A.play(it.name) }, rec || radioOn);
         add('Share', function(){ A.share(it.name) });
         var open = moreOf === it.name || renaming === it.name || confirmDel === it.name;
         add(open ? 'Less' : 'More', function(){ moreOf = open ? null : it.name; renaming = null; confirmDel = null; listKey = '' });
@@ -336,6 +378,7 @@ function draw(s){
         d.appendChild(row);
         if (open) {                                                       // the rarer actions, one tap away
           row = document.createElement('div'); row.className = 'row sub';
+          add('Send by radio', function(){ radioFor = it.name; radioSet() }, rec || radioOn);
           add('Save file', function(){ A.saveFile(it.name) });             // the recording itself, where other apps can pick it
           add('Save MP4', function(){ A.mp4(it.name) }, s.exporting);
           // Rename and Delete ask on the page itself: Android's WebView does not show the browser's prompt and confirm boxes.

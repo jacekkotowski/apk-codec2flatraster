@@ -21,6 +21,7 @@ echo "== puppet format in the app classes"; bash puppet_test.sh
 echo "== light nets and rate limit"; bash nets_test.sh > "$T/nets.txt" 2>&1 || { cat "$T/nets.txt"; exit 1; }; tail -1 "$T/nets.txt"
 echo "== the camera turned away and back"; bash pan_test.sh
 echo "== file format"; bash frv_test.sh
+echo "== files by radio, through simulated rooms and radios"; bash ../radiofile/test/run.sh > "$T/radio.txt" 2>&1 || { cat "$T/radio.txt"; exit 1; }; tail -1 "$T/radio.txt"
 echo "== controls page"; node ui_test.js "$(cd .. && pwd)/assets/index.html" "$T" > "$T/ui.txt" || { cat "$T/ui.txt"; exit 1; }; tail -1 "$T/ui.txt"
 echo "== voice: DRED library, resampler, voice track"; bash dred/build.sh > /dev/null
 java -cp dred/out pl.dyktafon.RS 2>&1 | grep -v "^Picked up" | tail -1
