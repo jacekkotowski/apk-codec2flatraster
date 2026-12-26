@@ -488,7 +488,7 @@ public class MainActivity extends Activity implements CameraSource.Listener {
                     if (a != null) a.overload = false;
                 }
                 Player p = player;
-                if (p != null) o.put("play", playName).put("pos", p.positionMs).put("dur", p.durationMs);
+                if (p != null) o.put("play", playName).put("pos", p.positionMs).put("dur", p.durationMs).put("drawMs", p.drawn > 0 ? p.drawNs / p.drawn / 1_000_000 : 0).put("slowMs", p.slowNs / 1_000_000).put("drawFps", p.drawn > 0 && p.positionMs > 500 ? p.drawn * 1000.0 / p.positionMs : 0);
                 o.put("sampling", idleSampling || (a != null && (a.sampling || a.sampleReq))).put("hasNoise", NoiseStore.has(MainActivity.this));
                 String n = notice; notice = null;
                 if (n == null && a != null && a.notice != null) { n = a.notice; a.notice = null; }

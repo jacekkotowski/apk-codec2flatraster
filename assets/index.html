@@ -282,7 +282,7 @@ function tick(){
     $('enc').textContent = (s.encoder || '') + (s.gain ? ', gain ' + (20 * Math.log10(Math.max(s.gain, 0.01))).toFixed(0) + ' dB' : '') + (s.routed ? ', ' + s.routed : '');
   } else {
     $('clock').textContent = s.play ? clock(s.pos||0) : '00:00';
-    $('rate').textContent = s.exporting ? 'Saving MP4...' : s.play ? 'Playing ' + s.play : s.camera ? 'Ready, ' + s.w + ' x ' + s.h + joined(s) : 'Waiting for the camera';
+    $('rate').textContent = s.exporting ? 'Saving MP4...' : s.play ? 'Playing ' + s.play + (s.drawMs ? ' · ' + (s.drawFps||0).toFixed(0) + ' pictures/s, ' + s.drawMs + ' ms each (slowest ' + s.slowMs + ')' : '') : s.camera ? 'Ready, ' + s.w + ' x ' + s.h + joined(s) : 'Waiting for the camera';
     $('lvl').style.width = '0';
   }
   var facesApply = $('codec').value !== '6';   // 0.48.7: Hold face still and Faces do nothing in Puppet (MainActivity.holdOn, focus 0): say nothing of them there
