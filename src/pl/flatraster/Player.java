@@ -26,6 +26,8 @@ final class Player {
     volatile long positionMs, durationMs;
     /** Puppet: pictures drawn, their drawing time and the slowest, for the status line (0.51: Rich costs more time, and only the phone can tell how much). */
     volatile int drawn; volatile long drawNs, slowNs;
+    /** The same of the last Puppet playback, for the recorder's status line (0.55): one screenshot then tells both. */
+    static volatile String lastPlay = "";
     private volatile boolean running = true, soundStop;
     private final Thread thread;
 
@@ -119,7 +121,8 @@ final class Player {
     /** Shows the Puppet picture for this moment and returns when the next one is due (12 a second). */
     private long puppetTick(PuppetPlayback pb, View view, FrvReader r, long nowMs) {
         long d0 = System.nanoTime(); int[] f = pb.frameAt(heardMs(nowMs));
-        if (f != null) { long d = System.nanoTime() - d0; drawNs += d; slowNs = Math.max(slowNs, d); drawn++; }
+        if (f != null) { long d = System.nanoTime() - d0; drawNs += d; slowNs = Math.max(slowNs, d); drawn++;
+            if (drawn % 25 == 0 && positionMs > 500) lastPlay = ", last playback " + Math.round(drawn * 1000.0 / positionMs) + " pictures/s, " + drawNs / drawn / 1_000_000 + " ms each (slowest " + slowNs / 1_000_000 + ")"; }
         if (f != null) view.picture(f, pb.outW, pb.outH, pb.outW != r.width ? -1 : 0);
         return nowMs + 1000 / PuppetPlayback.FPS;
     }

@@ -422,7 +422,7 @@ final class Sketch {
     }
 
     /** From picture pixels to the key's room (the camera's movement undone). */
-    private static double[] roomBack(float[] cam, int w, int h) {
+    static double[] roomBack(float[] cam, int w, int h) {
         if (cam == null || PuppetDraw.isStill(cam)) return new double[]{1, 0, 0, 0, 1, 0};
         double cx = (w - 1) / 2.0, cy = (h - 1) / 2.0, co = Math.cos(cam[2]) / cam[3], si = Math.sin(cam[2]) / cam[3];
         return new double[]{co, si, cx - co * (cx + cam[0]) - si * (cy + cam[1]), -si, co, cy + si * (cx + cam[0]) - co * (cy + cam[1])};
@@ -451,7 +451,7 @@ final class Sketch {
             double x = (X + 0.5) / S - 0.5, y = (Y + 0.5) / S - 0.5;
             long rx = Math.round((Rr[0] * X + Rr[1] * Y + Rr[2]) * 65536), ry = Math.round((Rr[3] * X + Rr[4] * Y + Rr[5]) * 65536);
             int jx = (int) Math.max(0, Math.min(lim, rx)), jy = (int) Math.max(0, Math.min(limY, ry));
-            int c = rx >= 0 && ry >= 0 && rx <= lim && ry <= limY ? bil(k.room, w, jx, jy) : along(k.room, w, jx, jy, ry < 0 || ry > limY, 12, 2), ink = 0;
+            int c = rx >= 0 && ry >= 0 && rx <= lim && ry <= limY ? bil(k.room, w, jx, jy) : beyond(k.room, w, jx, jy, ry < 0 || ry > limY, Math.max(Math.abs(rx - jx), Math.abs(ry - jy))), ink = 0;
             if (k.person != null) {
                 double sx = Ti[0] * x + Ti[1] * y + Ti[2], sy = Ti[3] * x + Ti[4] * y + Ti[5];
                 if (Bi != null) {
@@ -580,12 +580,18 @@ final class Sketch {
      *  not run on as streaks. */
     private static int along(int[] px, int w, int ix, int iy, boolean across) { return along(px, w, ix, iy, across, 4, 6); }
 
+    /** The room d picture pixels past the key picture's edge (0.55, Rich): the mean along the edge over a stretch that widens with the distance, so
+     *  what a pan uncovers melts into the edge's colours instead of running on as bands. */
+    static float SPREAD = 0.12f;
+    private static int beyond(int[] px, int w, int ix, int iy, boolean across, long d) { return alongFine(px, w, ix, iy, across, 12, (2 << 16) + (int) Math.min(24 << 16, d * SPREAD)); }   // d and the step in 1/65536: whole steps showed as ripples
+
     /** The mean of 2n+1 samples step pixels apart along the edge, weighted as a triangle (the room past the edge after a pan, 0.48.5: n 12, step 2,
      *  so stripes along the edge do not come through as bands). */
-    private static int along(int[] px, int w, int ix, int iy, boolean across, int n, int step) {
+    private static int along(int[] px, int w, int ix, int iy, boolean across, int n, int step) { return alongFine(px, w, ix, iy, across, n, step << 16); }
+    private static int alongFine(int[] px, int w, int ix, int iy, boolean across, int n, int step) {
         int r = 0, g = 0, b = 0, sum = 0, lim = across ? (w - 1) << 16 : (px.length / w - 1) << 16;
         for (int t = -n; t <= n; t++) {
-            int v = (across ? ix : iy) + t * (step << 16), wt = n + 1 - Math.abs(t); v = Math.max(0, Math.min(lim, v));
+            int v = (across ? ix : iy) + t * step, wt = n + 1 - Math.abs(t); v = Math.max(0, Math.min(lim, v));
             int c = across ? bil(px, w, v, iy) : bil(px, w, ix, v); r += wt * (c >> 16 & 255); g += wt * (c >> 8 & 255); b += wt * (c & 255); sum += wt;
         }
         return 0xff000000 | (r / sum) << 16 | (g / sum) << 8 | b / sum;

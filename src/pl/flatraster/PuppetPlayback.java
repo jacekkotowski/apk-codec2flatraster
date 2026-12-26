@@ -106,7 +106,7 @@ final class PuppetPlayback implements java.io.Closeable {
             Seg cur = segs.get(k), was = k > 0 && ms - cur.t < FADE_MS ? segs.get(k - 1) : null; int fade = FADE_MS;
             if (rich && was != null && (sketchKey(cur).person == null || sketchKey(was).person == null)) { fade = ROOM_FADE_MS; if (ms - cur.t >= fade) was = null; }
             float[][] p = pose(cur, ms), q = was != null ? pose(was, ms) : null;
-            if (rich && p[0] == null) p[0] = lastFace(cur, ms);
+            if (rich) { lost(cur, p, ms); if (q != null) lost(was, q, ms); }
             outW = Sketch.outW(w, h); outH = Sketch.outH(w, h);
             return Sketch.frame(sketchKey(cur), p[0], p[2], was != null ? sketchKey(was) : null, q != null ? q[2] : null, (int) (256 * (ms - cur.t) / fade),
                     rich ? morph(cur, p, ms) : null, rich && was != null ? morph(was, q, ms) : null, w, h);
@@ -126,11 +126,22 @@ final class PuppetPlayback implements java.io.Closeable {
      *  double images most of the time (the owner's first 0.52 recording). */
     static final int ROOM_FADE_MS = 160;
 
-    /** The face points last seen under this key, for a person whose face the model has lost (0.53): the key leaves the face to the FINE picture,
-     *  which needs points, so without them the head was a blank oval. Null when the key has no person or no face was seen. */
-    private float[] lastFace(Seg s, long ms) {
-        if (sketchKey(s).person == null || sketchKey(s).ref == null) return null;
-        float[] f = null; for (Pic p : s.pics) { if (p.t > ms) break; if (p.face != null) f = p.face; } return f != null ? f : sketchKey(s).ref;
+    /** A person whose face the model has lost (0.53, 0.55) stays as last seen under this key, face and body, and goes with the room when the camera
+     *  turns away (0.53 left the face where it was and the body to points found on cushions). A key made without a face shows none: one come back
+     *  stood on the old room, or beside the head of a key that had missed it, until its own key came. */
+    private void lost(Seg s, float[][] p, long ms) {
+        Sketch.Key k = sketchKey(s);
+        if (s.pics.isEmpty() || s.pics.get(0).face == null) { p[0] = null; return; }
+        if (k.person == null || p[0] != null || k.ref == null) return;
+        Pic l = null; for (Pic q : s.pics) { if (q.t > ms) break; if (q.face != null) l = q; }
+        if (l == null) { p[0] = k.ref; return; }
+        double[] back = Sketch.roomBack(l.cam, w, h);
+        p[0] = PuppetDraw.movePoints(through(back, l.face), w, h, p[2]); p[1] = l.body == null ? null : PuppetDraw.movePoints(through(back, l.body), w, h, p[2]);
+    }
+    private static float[] through(double[] m, float[] f) {
+        float[] o = new float[f.length];
+        for (int i = 0; i < f.length; i += 2) { o[i] = (float) (m[0] * f[i] + m[1] * f[i + 1] + m[2]); o[i + 1] = (float) (m[3] * f[i] + m[4] * f[i + 1] + m[5]); }
+        return o;
     }
 
     static final int FINE_FADE_MS = 240;                                       // a new face comes in over this long

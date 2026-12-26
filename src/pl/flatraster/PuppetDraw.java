@@ -399,9 +399,10 @@ final class PuppetDraw {
      *  one outside the person's box, at most STRIP_FIT of the misfit with no movement and at most STRIP_FIT_MAX grey levels, and at most
      *  STRIP_NEW of the picture may be new. A wrong movement (a pan faster than the search) or a flat wall gives a whole key. */
     static final double STRIP_FIT = 0.6, STRIP_FIT_MAX = 16, STRIP_NEW = 0.5;
-    static boolean stripFits(byte[] key, byte[] cur, int gw, int gh, int[] box, float[] mv) {
+    static boolean stripFits(byte[] key, byte[] cur, int gw, int gh, int[] box, float[] mv) { return stripFits(key, cur, gw, gh, box, mv, null, null); }
+    static boolean stripFits(byte[] key, byte[] cur, int gw, int gh, int[] box, float[] mv, byte[] ko, byte[] co) {
         if (key == null || cur == null || mv == null || uncovered(mv, gw, gh) > STRIP_NEW) return false;
-        double fit = ShiftEstimator.residual(key, cur, gw, gh, box, mv), still = ShiftEstimator.residual(key, cur, gw, gh, box, new float[]{0, 0, 0, 1});
+        double fit = ShiftEstimator.residual(key, cur, gw, gh, box, mv, ko, co), still = ShiftEstimator.residual(key, cur, gw, gh, box, new float[]{0, 0, 0, 1}, ko, co);
         return fit != Double.MAX_VALUE && still != Double.MAX_VALUE && fit < STRIP_FIT * still && fit <= STRIP_FIT_MAX;
     }
     static final int STRIP_MAX = 5;                                    // strip keys in a row before a whole key (each moved copy blurs a little)

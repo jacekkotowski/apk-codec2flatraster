@@ -43,6 +43,36 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
      *  person mask in a frame where the face model missed it. */
     static final long FACE_GAP_MS = 1000, FACE_KEEP_MS = 1500;
     private boolean faceBack;
+    /** Rich (0.55): a full picture also when the face has been gone this long (once until a face is seen again), and sooner for one come back. The
+     *  key kept the person on the screen for up to 8 s after the camera had turned away from them (the owner's 0.54 recordings). */
+    static int GONE_MS = 600, BACK_MS = 400;
+    /** Gone: what stood where the face was last seen differs by more than GONE_CHANGE grey levels (faceChange), or no face for GONE_LONG_MS. On test
+     *  clips a pan away gives 33 to 60, a face the model only missed 2 to 26. */
+    static float GONE_CHANGE = 29; static int GONE_LONG_MS = 2000;
+    /** The room's movement is believed with a person in the key when it leaves at most FIT_MAX grey levels and FIT_SHARE of the difference without
+     *  it (real pans 2 to 21 and 0.03 to 0.6; a change of brightness 35 to 63); a room more than FIT_LOST off in two pictures needs a new key. */
+    static float FIT_MAX = 22, FIT_SHARE = 0.7f, FIT_LOST = 30;
+    /** A face come back stands still when it moved less than this part of the picture since the picture before; waited for this long at most. */
+    static float STEADY = 0.04f; static int BACK_WAIT_MS = 700;
+    private long backMs = -1; private float[] backWas;
+    private float roomFit; private int lostRow; private float[] goodMove;   // goodMove: the last movement believed since the key
+    /** The part of the view a key with a person may leave uncovered before a pan key (Rich, 0.55). */
+    static float personPan = 0.2f; static int PERSON_PAN_MS = 2500;   // that long after the key; then PAN_SHARE as without a person
+    private boolean faceGone, goneDone; private int goneKeyCount;
+    private byte[] recentGrey;                                    // the grey picture the face was last seen in
+    /** How much the place of the face last seen has changed since (mean difference in grey levels, the mean brightness taken out): small when the
+     *  model only missed a face that is still there. */
+    private double faceChange() {
+        if (recentGrey == null || last.grey == null || recentGrey.length != last.grey.length) return 255;
+        int gw = last.gw, gh = last.gh; float x0 = 9, y0 = 9, x1 = -9, y1 = -9;
+        for (int i = 0; i < recentFace.length; i += 2) { x0 = Math.min(x0, recentFace[i]); x1 = Math.max(x1, recentFace[i]); y0 = Math.min(y0, recentFace[i + 1]); y1 = Math.max(y1, recentFace[i + 1]); }
+        int a = Math.max(0, (int) (x0 * gw)), b = Math.min(gw, (int) Math.ceil(x1 * gw)), c = Math.max(0, (int) (y0 * gh)), d = Math.min(gh, (int) Math.ceil(y1 * gh)); double m = 0, s = 0; int n = 0;
+        for (int y = c; y < d; y++) for (int x = a; x < b; x++) { m += (last.grey[y * gw + x] & 255) - (recentGrey[y * gw + x] & 255); n++; }
+        if (n == 0) return 255; m /= n;
+        for (int y = c; y < d; y++) for (int x = a; x < b; x++) s += Math.abs((last.grey[y * gw + x] & 255) - (recentGrey[y * gw + x] & 255) - m);
+        return s / n;
+    }
+    private byte[] keyOut; private float[] outAt = {0, 0, 1};     // the key's person on the grey picture, widened (non-zero), and how the face has moved it since: shift, scale
     private int faceKeyCount;
     private float[] recentFace; private long recentFaceMs = Long.MIN_VALUE / 2;
     private float[] keyFace;                                     // the face points (picture fractions) sent with the key picture
@@ -67,7 +97,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     }
 
     @Override public int codec() { return FrvWriter.PUPPET; }
-    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + (inkKeys > 0 ? "lines with " + inkKeys + " keys (" + inkChanges + " as changes), " + inkBytes + " B, " : "") + (edgeBytes > 0 ? "colours beside the lines " + edgeBytes + " B, " : "") + faceNote + (fineCount > 0 ? ", face lines " + fineCount + " times, " + fineBytes + " B (lines " + fine.inkBytes + ", colours " + fine.colourBytes + ")" : "") + ", " + (netNote != null ? netNote + ", " : "") + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, " + panKeyCount + " for a pan (" + stripKeyCount + " as strips" + (stripRefused > 0 ? ", " + stripRefused + " whole: the room did not fit" : "") + "), " + faceKeyCount + " for a face seen again, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
+    @Override public String describe() { return "Puppet " + w + "x" + h + ", " + keyNote + ", " + (inkKeys > 0 ? "lines with " + inkKeys + " keys (" + inkChanges + " as changes), " + inkBytes + " B, " : "") + (edgeBytes > 0 ? "colours beside the lines " + edgeBytes + " B, " : "") + faceNote + (fineCount > 0 ? ", face lines " + fineCount + " times, " + fineBytes + " B (lines " + fine.inkBytes + ", colours " + fine.colourBytes + ")" : "") + ", " + (netNote != null ? netNote + ", " : "") + pointsNote + ", " + pictures + " pictures, " + turnKeyCount + " key pictures for a turned head, " + panKeyCount + " for a pan (" + stripKeyCount + " as strips" + (stripRefused > 0 ? ", " + stripRefused + " whole: the room did not fit" : "") + "), " + faceKeyCount + " for a face seen again, " + goneKeyCount + " for a face gone, face " + (last.face != null ? "found" : "not found") + ", body " + (last.body != null ? "found" : "not found")
             + (detectN > 0 ? ", points take " + detectSum / detectN + " ms (longest " + detectMax + "), longest gap " + maxGapMs + " ms" : "")
             + (mouthTrack ? ", mouth: " + mouthGiven + " frames, " + mouthFaces + " with a face" + (mouthCount > 0 ? " (" + mouthSum / mouthCount + " ms each, " + mouthSkipped + " left out while busy)" : "") + ", " + mouthSent + " sent, " + mouthBytes + " B"
                + (useShared ? ", using the pictures' face model" + (marks.mouthErr != null ? " (its own failed: " + marks.mouthErr + ")" : " (its own found no face)") : "") + (mouthNote != null ? ", " + mouthNote : "") : "")
@@ -79,17 +109,27 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
                            : PuppetDraw.keyNeeded(inPixels(keyFace), inPixels(last.face)));
         boolean stripMay = sketch && stripRun < PuppetDraw.STRIP_MAX && !keyPerson && last.face == null && timeMs - recentFaceMs > FACE_KEEP_MS;
         panDue = lastKeyMs >= 0 && timeMs - lastKeyMs >= (stripMay ? STRIP_GAP_MS : PAN_GAP_MS) && lastMove != null
-                && PuppetDraw.uncovered(lastMove, keyGw, keyGh) > PuppetDraw.PAN_SHARE;
-        faceBack = lastKeyMs >= 0 && keyFace == null && last.face != null && timeMs - lastKeyMs >= FACE_GAP_MS;   // last: the frame before this one
+                && PuppetDraw.uncovered(lastMove, keyGw, keyGh) > (rich && keyOut != null && timeMs - lastKeyMs < PERSON_PAN_MS ? personPan : PuppetDraw.PAN_SHARE);
+        if (rich && lostRow >= 2 && timeMs - lastKeyMs >= PAN_GAP_MS) panDue = true;
+        faceBack = lastKeyMs >= 0 && keyFace == null && last.face != null && timeMs - lastKeyMs >= (rich ? BACK_MS : FACE_GAP_MS);   // last: the frame before this one
+        if (last.face != null) goneDone = false;
+        if (rich) {                                                            // a face come back with the camera still turning: wait for it to stand, a key from the middle of the turn is wrong at once
+            if (last.face == null) backMs = -1; else if (backMs < 0) backMs = lastFrameMs;
+            boolean steady = last.face != null && backWas != null && Math.hypot((last.face[0] + last.face[6] - backWas[0] - backWas[6]) / 2, (last.face[1] + last.face[7] - backWas[1] - backWas[7]) / 2) < STEADY;
+            backWas = last.face; if (faceBack && !steady && timeMs - backMs < BACK_WAIT_MS) faceBack = false;
+        }
+        faceGone = rich && !goneDone && (keyFace != null || keyOut != null) && last.face == null && timeMs - lastKeyMs >= FACE_GAP_MS
+                && (timeMs - recentFaceMs >= GONE_LONG_MS || timeMs - recentFaceMs >= GONE_MS && faceChange() > GONE_CHANGE);
         rate.at(timeMs, rich ? limitBps : 0);
         fineTurned = rich && lastFineMs >= 0 && timeMs - lastFineMs >= FINE_GAP_MS && rate.extra() && PuppetDraw.stretch(fineFace, last.face) > fineTurn;
-        if (!rate.extra()) { turnDue = false; panDue = false; }      // the rate limit (0.52): full pictures between the regular ones wait, but not that for a face come back (0.53: it stood in the wrong room for 3 s)
+        if (!rate.extra()) { turnDue = false; panDue = false; faceGone = false; }      // the rate limit (0.52): full pictures between the regular ones wait, but not that for a face come back (0.53: it stood in the wrong room for 3 s)
         marks.wantPerson = !rich || lastKeyMs < 0 || last.face != null || (recentFace != null && timeMs - recentFaceMs <= FACE_KEEP_MS);   // 0.53: no cut-out net for a room alone
-        boolean keyDue = forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue || panDue || faceBack;      // the person mask is only needed for a key picture
+        boolean keyDue = forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue || panDue || faceBack || faceGone;      // the person mask is only needed for a key picture
         long d0 = System.nanoTime();
-        try { last = marks.detect(img, rotation, mirror, timeMs, keyDue, rich && (keyDue || lastFineMs < 0 || fineTurned || (timeMs - lastFineMs >= FaceLines.everyMs && rate.fine()))); pointsNote = "points ok"; }
+        try { last = marks.detect(img, rotation, mirror, timeMs, keyDue, rich && (keyDue || lastFineMs < 0 && keyFace != null || fineTurned || (timeMs - lastFineMs >= FaceLines.everyMs && rate.fine()))); pointsNote = "points ok"; }
         catch (Throwable e) { last = new Landmarks.Result(); pointsNote = "POINTS FAILED: " + e; }   // a frame the models fail on counts as "nobody found", and the status line says why
-        if (last.face != null) { recentFace = last.face; recentFaceMs = timeMs; }
+        if (last.face != null) { recentFace = last.face; recentFaceMs = timeMs; recentGrey = last.grey; faceGone = false; }
+        else if (rich) faceBack = false;                                       // 0.55: gone again in this very frame: a key without the face would need another at once
         long ms = (System.nanoTime() - d0) / 1_000_000; detectSum += ms; detectN++; detectMax = Math.max(detectMax, ms);
         if (lastFrameMs >= 0 && timeMs - lastFrameMs > maxGapMs) maxGapMs = timeMs - lastFrameMs;
         lastFrameMs = timeMs;
@@ -146,13 +186,14 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     private volatile String mouthNote;
 
     @Override public void encode(byte[] i420, long timeMs) throws java.io.IOException {
-        boolean stripDue = sketch && panDue && !turnDue && !faceBack && !forceKey && lastKeyMs >= 0 && timeMs - lastKeyMs < keyMs && stripRun < PuppetDraw.STRIP_MAX && inkLines
+        boolean stripDue = sketch && panDue && !turnDue && !faceBack && !faceGone && !forceKey && lastKeyMs >= 0 && timeMs - lastKeyMs < keyMs && stripRun < PuppetDraw.STRIP_MAX && inkLines
                 && !keyPerson && last.face == null && timeMs - recentFaceMs > FACE_KEEP_MS;   // 0.49.1: no person now or in the key before (a strip is painted as room)
         if (stripDue && stripKey(timeMs)) { panKeyCount++; stripKeyCount++; panDue = false; lastMove = null; }
-        else if (panDue && timeMs - lastKeyMs < PAN_GAP_MS && !forceKey && !turnDue && !faceBack && timeMs - lastKeyMs < keyMs) panDue = false;   // early for a strip only: wait
-        else if (forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue || panDue || faceBack) {
-            if (!forceKey && lastKeyMs >= 0 && timeMs - lastKeyMs < keyMs) { if (turnDue) turnKeyCount++; else if (panDue) panKeyCount++; else if (faceBack) faceKeyCount++; }
-            turnDue = false; panDue = false; faceBack = false; lastMove = null; stripRun = 0;
+        else if (panDue && timeMs - lastKeyMs < PAN_GAP_MS && !forceKey && !turnDue && !faceBack && !faceGone && timeMs - lastKeyMs < keyMs) panDue = false;   // early for a strip only: wait
+        else if (forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue || panDue || faceBack || faceGone) {
+            if (!forceKey && lastKeyMs >= 0 && timeMs - lastKeyMs < keyMs) { if (turnDue) turnKeyCount++; else if (panDue) panKeyCount++; else if (faceBack) faceKeyCount++; else if (faceGone) goneKeyCount++; }
+            if (last.face == null) goneDone = true;
+            turnDue = false; panDue = false; faceBack = false; faceGone = false; lastMove = null; stripRun = 0;
             Exact.Coded c = null; byte[] pm = null;
             facePacket = null; coarseHead = 0;
             keyPerson = last.face != null || timeMs - recentFaceMs <= FACE_KEEP_MS;   // 0.49.1: the key may have a person (no strip keys on it)
@@ -206,13 +247,14 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
             if (rich) { if (keyDec == null) keyDec = new Exact(w, h); int[] kp = new int[w * h]; if (keyDec.decode(FrvWriter.KEY, c.data, kp)) keyPx = kp; }
             points.reset();
             keyGrey = last.grey; keyGw = last.gw; keyGh = last.gh; keyBox = personBox(last, last.gw, last.gh); keyFace = last.face;
+            if (rich) { keyPerson = pm != null; keyOut = pm != null ? outMask(pm) : null; outAt = new float[]{0, 0, 1}; } goodMove = null;
         }
         int[] present = rich ? new int[]{last.face != null ? 1 : 0, last.body != null ? 1 : 0, 1, last.gaze != null ? 1 : 0} : new int[]{last.face != null ? 1 : 0, last.body != null ? 1 : 0, 1};
         int[] units = new int[PuppetDraw.SIZES[0] * 2 + PuppetDraw.SIZES[1] * 2 + PuppetDraw.SIZES[2] * 2 + 2];
         int u = 0;
         u = put(units, u, last.face);
         u = put(units, u, last.body);
-        float[] mv = backgroundMove(); lastMove = mv;
+        float[] mv = backgroundMove(); lastMove = mv; lostRow = roomFit > FIT_LOST ? lostRow + 1 : 0;
         PuppetDraw.camToUnits(mv, Math.max(1, last.gw), units, u); u += 4;
         if (rich && last.gaze != null) for (int i = 0; i < 2; i++) units[u++] = 512 + Math.max(-FaceLines.GAZE_STEPS, Math.min(FaceLines.GAZE_STEPS, Math.round(last.gaze[i] * FaceLines.GAZE_STEPS)));
          // how the background moved (shift, turn, zoom) since the key picture
@@ -223,7 +265,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         sink.video(FrvWriter.POINTS, timeMs, b);
         pointsBytes += b.length; pictures++;
         float[] fp = last.face != null ? PuppetDraw.unitsToPixels(units, 0, PuppetDraw.FACE, true, w) : null;   // placed by the points just sent, as the player will decode them
-        if (rich && fp != null && keyPx != null) {                              // the face's own lines and colours: with the key, then every everyMs, not in a blink
+        if (rich && fp != null && keyPx != null && keyFace != null) {                              // the face's own lines and colours: with the key, then every everyMs, not in a blink
             if (keyRef == null) keyRef = fp;
             float open = Sketch.eyeOpen(fp); eyeUsual = Math.max(open, eyeUsual * 0.99f);
             boolean due = lastFineMs < 0 || fineTurned || timeMs - lastFineMs >= FaceLines.everyMs && rate.fine(), blink = lastFineMs >= 0 && open < 0.75f * eyeUsual && timeMs - lastFineMs < FaceLines.everyMs + 1000;
@@ -310,7 +352,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     private boolean stripKey(long timeMs) throws java.io.IOException {
         if (ink.map() == null || keyGrey == null) return false;
         float[] mv = backgroundMove();
-        if (!PuppetDraw.stripFits(keyGrey, last.grey, last.gw, last.gh, moveBox(), mv)) { stripRefused++; return false; }   // 0.49.1: the moved room must fit
+        if (!PuppetDraw.stripFits(keyGrey, last.grey, last.gw, last.gh, rich ? null : moveBox(), mv, rich ? keyOut : null, rich ? presentOut() : null)) { stripRefused++; return false; }   // 0.49.1: the moved room must fit
         byte[] sp = PuppetDraw.stripPacket(mv, last.gw);
         boolean[] cov = PuppetDraw.covered(PuppetDraw.stripMove(sp, w), w, h);
         byte[] lev = new byte[w * h]; int nc = 0; for (int i = 0; i < lev.length; i++) if (cov[i]) { lev[i] = 3; nc++; }
@@ -324,7 +366,7 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         if (eb != null) { sink.video(FrvWriter.EDGE, timeMs, eb); edgeBytes += eb.length; }
         keyNote = "strip key " + c.data.length + " B (" + 100 * (lev.length - nc) / lev.length + "% new)" + (ik != null ? ", lines " + ik.length + " B" : ", no lines") + (eb != null ? ", colours " + eb.length + " B" : "");
         lastKeyMs = timeMs; stripRun++; points.reset();
-        keyGrey = last.grey; keyGw = last.gw; keyGh = last.gh; keyBox = personBox(last, last.gw, last.gh);
+        keyGrey = last.grey; keyGw = last.gw; keyGh = last.gh; keyBox = personBox(last, last.gw, last.gh); keyOut = null; goodMove = null;
         return true;
     }
     private int stripRun, stripKeyCount, stripRefused;
@@ -342,7 +384,45 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
     /** How the background has moved since the key picture's frame: {dx, dy, turn, zoom}, the shift in grey pixels (ShiftEstimator). */
     private float[] backgroundMove() {
         if (keyGrey == null || last.grey == null || last.gw != keyGw || last.gh != keyGh) return new float[]{0, 0, 0, 1};
+        if (rich) {
+            byte[] po = presentOut(); float[] m = tracker.estimate(keyGrey, last.grey, last.gw, last.gh, null, SHIFT_RANGE, keyOut, po), none = {0, 0, 0, 1};
+            double still = ShiftEstimator.residual(keyGrey, last.grey, last.gw, last.gh, null, none, keyOut, po), fit = PuppetDraw.isStill(m) ? still : ShiftEstimator.residual(keyGrey, last.grey, last.gw, last.gh, null, m, keyOut, po);
+            if (keyOut != null && !PuppetDraw.isStill(m) && (fit > FIT_MAX || fit > FIT_SHARE * still)) {   // not believed: the room stays where it was last (a snap back to the key's view in a fast pan looked worse)
+                m = goodMove != null ? goodMove.clone() : none; tracker.set(m); fit = goodMove != null ? ShiftEstimator.residual(keyGrey, last.grey, last.gw, last.gh, null, m, keyOut, po) : still;
+            } else goodMove = m.clone();
+            roomFit = fit == Double.MAX_VALUE ? 0 : (float) fit;              // too little of the room left to tell
+            return m;
+        }
         return tracker.estimate(keyGrey, last.grey, last.gw, last.gh, moveBox(), SHIFT_RANGE);   // 0.49.1: the search follows a pan
+    }
+    /** A key's person mask (w x h) on the grey picture, widened by 2 pixels (hair, a hand, a small error of the cut-out). */
+    private byte[] outMask(byte[] pm) {
+        int gw = last.gw, gh = last.gh; byte[] a = new byte[gw * gh], o = new byte[gw * gh];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (pm[y * w + x] != 0) a[y * gh / h * gw + x * gw / w] = 1;
+        for (int y = 0; y < gh; y++) for (int x = 0; x < gw; x++) if (a[y * gw + x] != 0) for (int j = Math.max(0, y - 2); j <= Math.min(gh - 1, y + 2); j++) for (int i = Math.max(0, x - 2); i <= Math.min(gw - 1, x + 2); i++) o[j * gw + i] = 1;
+        return o;
+    }
+    /** The person in the present frame for the movement search (Rich, 0.55): the key's person moved and scaled with the face (as last seen, when it
+     *  is lost); for a key without a person the box round the face and body, if there is a face (a body alone is often a cushion). Null: nobody. */
+    private byte[] presentOut() {
+        int gw = last.gw, gh = last.gh;
+        if (keyOut == null || keyFace == null) {
+            if (keyOut != null || last.face == null) return keyOut;
+            int[] b = personBox(last, gw, gh); byte[] o = new byte[gw * gh];
+            for (int y = b[1]; y < b[3]; y++) java.util.Arrays.fill(o, y * gw + b[0], y * gw + b[2], (byte) 1);
+            return o;
+        }
+        if (last.face != null) {
+            float[] k = keyFace, f = last.face; float kd = (float) Math.hypot((k[6] - k[0]) * gw, (k[7] - k[1]) * gh), fd = (float) Math.hypot((f[6] - f[0]) * gw, (f[7] - f[1]) * gh);
+            float sc = Math.max(0.7f, Math.min(1.4f, fd / Math.max(1, kd))), kx = (k[0] + k[6]) / 2 * gw, ky = (k[1] + k[7]) / 2 * gh;
+            outAt = new float[]{(f[0] + f[6]) / 2 * gw - sc * kx, (f[1] + f[7]) / 2 * gh - sc * ky, sc};
+        }
+        byte[] o = new byte[gw * gh];
+        for (int y = 0; y < gh; y++) for (int x = 0; x < gw; x++) {
+            int kx = Math.max(0, Math.min(gw - 1, Math.round((x - outAt[0]) / outAt[2]))), ky = Math.max(0, Math.min(gh - 1, Math.round((y - outAt[1]) / outAt[2])));
+            o[y * gw + x] = keyOut[ky * gw + kx];
+        }
+        return o;
     }
     private final ShiftEstimator.Tracker tracker = new ShiftEstimator.Tracker();
     /** The part left out of the movement search: the person's box in the key and now, joined. */

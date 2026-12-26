@@ -223,7 +223,12 @@ public class MainActivity extends Activity implements CameraSource.Listener {
     }
 
     /** The status line's encoder text, live (the Puppet encoder reports whether it found the person mask). */
-    private String describeEncoder() { PictureEncoder en = enc; return en != null ? en.describe() : encoderInfo; }
+    private String describeEncoder() { PictureEncoder en = enc; String s = en != null ? en.describe() : encoderInfo; return s == null || s.isEmpty() ? s : version() + Player.lastPlay + ", " + s; }
+    private String versionText;
+    private String version() {
+        if (versionText == null) try { versionText = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { versionText = "?"; }
+        return versionText;
+    }
 
     /** Camera thread: a frame between two pictures. The filter keeps the last six and joins them into the next picture. */
     @Override public void extra(Image img, int rotation, boolean mirror, long timeNs, int[] faceRect) {
