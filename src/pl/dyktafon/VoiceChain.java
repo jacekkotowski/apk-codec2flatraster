@@ -22,7 +22,7 @@ final class VoiceChain {
     private double shelf, rmsFloor = -1, gain = 4;
     double level, rawLevel, meter, currentGain, peakOut;
     boolean inputClipped, frameClipped;
-    private final double gateFloor; private final int gateFrames; private int gateHold; private double gateG = 1;
+    private final double gateFloor; private final int gateFrames; private int gateHold; double gateG = 1;
     /** 2.9 meeting level (PLAN.md "2.9 test", part m): a voice found by the denoiser's pitch check opens the gate and lets the automatic level rise
      *  at MEET_RISE a frame towards it, however quiet; sound that is not speech never raises the level. */
     final boolean meeting = Denoiser.MODE.contains("m") && Denoiser.MODE.contains("v");
@@ -31,6 +31,9 @@ final class VoiceChain {
      *  inside one talker's speech; the next talker, near or far, is met after a pause). */
     static final int HANG_MS = 1000;
     private int voiceHold, hang; private final int hangFrames; double voiced;
+    /** 2.9.1: the rise is at most RISE_CAP_DB a frame. In a quiet frame the wanted gain is the maximum, so a share of the way to it was a jump
+     *  of up to 19 dB in 40 ms on one faintly voiced hop: a door after a turn came in too loud and quiet rooms' pauses rose (PLAN.md "Fix for the door"). */
+    static final double RISE_CAP_DB = 1.5, RISE_CAP = Math.pow(10, RISE_CAP_DB / 20);
     private final Compressor comp;
     private final Limiter limiter;
 
@@ -58,6 +61,8 @@ final class VoiceChain {
         gateUp = per(0.012); gateDown = per(0.0012); envUp = per(0.3); envDown = per(0.015); floorDown = per(0.01);
         floorRise = Math.pow(1.00002, 8000.0 / fs); ratioRate = per(0.00008); liftUp = per(0.02); liftDown = per(0.003);
     }
+
+    double vadAboveDb() { return vad.aboveDb; }   // for the test log
 
     /** Processes one frame in place. manualDb of -100 means automatic level. Returns true while voice is present. */
     boolean process(short[] pcm, int manualDb, int sensitivity, double hold) {
@@ -88,7 +93,7 @@ final class VoiceChain {
             if (want < gain) { target = gain + 0.4 * (want - gain); hang = hangFrames; }
             else if (meeting) {                                  // rise only on a voice heard now, after the hang
                 if (hang > 0) { hang--; target = gain; }
-                else target = voiced > 0 ? gain + MEET_RISE * (want - gain) : gain;
+                else target = voiced > 0 ? Math.min(gain + MEET_RISE * (want - gain), gain * RISE_CAP) : gain;
             }
             else if (rms > 2 * rmsFloor) target = gain + 0.04 * (want - gain);
             else target = gain;
