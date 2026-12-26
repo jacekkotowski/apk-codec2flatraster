@@ -83,7 +83,8 @@ final class PuppetEncoder implements PictureEncoder, CameraAware {
         faceBack = lastKeyMs >= 0 && keyFace == null && last.face != null && timeMs - lastKeyMs >= FACE_GAP_MS;   // last: the frame before this one
         rate.at(timeMs, rich ? limitBps : 0);
         fineTurned = rich && lastFineMs >= 0 && timeMs - lastFineMs >= FINE_GAP_MS && rate.extra() && PuppetDraw.stretch(fineFace, last.face) > fineTurn;
-        if (!rate.extra()) { turnDue = false; panDue = false; faceBack = false; }      // the rate limit (0.52): full pictures between the regular ones wait
+        if (!rate.extra()) { turnDue = false; panDue = false; }      // the rate limit (0.52): full pictures between the regular ones wait, but not that for a face come back (0.53: it stood in the wrong room for 3 s)
+        marks.wantPerson = !rich || lastKeyMs < 0 || last.face != null || (recentFace != null && timeMs - recentFaceMs <= FACE_KEEP_MS);   // 0.53: no cut-out net for a room alone
         boolean keyDue = forceKey || lastKeyMs < 0 || timeMs - lastKeyMs >= keyMs || turnDue || panDue || faceBack;      // the person mask is only needed for a key picture
         long d0 = System.nanoTime();
         try { last = marks.detect(img, rotation, mirror, timeMs, keyDue, rich && (keyDue || lastFineMs < 0 || fineTurned || (timeMs - lastFineMs >= FaceLines.everyMs && rate.fine()))); pointsNote = "points ok"; }

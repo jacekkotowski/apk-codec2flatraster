@@ -41,6 +41,14 @@ Totals in kbit/s with voice (clips macmarcomoving, niklas, macmarcostationary, k
 
 ## Start here
 
+- **0.53-test (2026-12-26): the pan, from the owner's first 0.52 recording.** The owner on 0.52: "It works on my phone ... I panned it it was choppy but the effect is very promising. I recognize myself. And this is the room. Corners and objects I am very pleased". The recording (not in the repository; 32 s, 360 x 480, 8.8 kbit/s, limit 10): pictures every 233 ms, but every 400 to 500 ms in the pan (10 to 18 s). Status line: segmentation 368 ms, edges 162 ms, lines 50 ms, points 61 ms (longest 567), longest gap 829 ms. `dist/FlatRaster-0.53-test.apk`, versionCode 69. **0.53 has not run on a phone.**
+  - A key with no face in the last FACE_KEEP_MS does without the segmentation (it found nobody anyway): about 370 ms less waiting for each room picture of a pan. The gain on the phone is not measured.
+  - Room keys fade in over 160 ms instead of 600: the two rooms, apart by the pan, showed as double images. Player only, so old recordings gain too.
+  - A face the model loses (9.5 s: a blank oval) stays at its last points while the key shows the person. Player only.
+  - The rate limit held the full picture for a face come back (19.3 to 22.8 s: the face in the wrong room); it no longer does.
+  - Tried and dropped: the edge net at 400 or 320 for room keys (broken outlines on tacomanarrows).
+  - "Fewest bytes" and the four person clips: every packet as in 0.52 but mouth packets.
+  - Left: the edge a pan uncovers is smeared until the next key (only 2 of 9 pan keys were strips: find out why the others were refused); with the limit on, a long pan still waits when the credit is spent; the net for a person still holds a picture up by about half a second at each regular full picture.
 - **0.52-test (2026-12-26): cleaner cut-out and edges, and what followed.** The owner: "proceed cleaner cut-out and edges from B and whatever is next". Rich only; "Fewest bytes" is still 0.50 packet for packet on the six clips (mouth packets left out: they depend on their own thread's timing here, in 0.50 too). `dist/FlatRaster-0.52-test.apk`, versionCode 68, same key, 0.51-test removed. **Not run on a phone.**
   - *Light nets* (setting, on): the test's B in the app: TEED in plain C (matches the original to 0.00001; 88 ms here at 480 x 360), MediaPipe multiclass segmentation, both beside the face model, for full pictures only. If the segmentation fails, the pose mask is used. A long side of 640 for TEED gained nothing. The APK grows from 25 to 41 MB.
   - *Torn faces:* the face is sent again when the head has turned (`fineTurn` 0.18 of `PuppetDraw.stretch`, at least 0.8 s apart). Colour error in the face, mean of five clips, off / 0.18 / 0.12 / 0.08: 11.67 / 11.59 / 11.17 / 11.19; bytes on macmarcomoving 13.4 / 15.8 / 17.7 / 18.8 kbit/s, on still clips 0.18 costs nothing. 0.18 chosen by eye and bytes.

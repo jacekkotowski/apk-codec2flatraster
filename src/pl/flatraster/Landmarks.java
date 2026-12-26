@@ -44,6 +44,9 @@ final class Landmarks implements java.io.Closeable {
     }
 
     static final int FULL = 640; private byte[] full = new byte[0];
+    /** False: nobody was there just now, so a key picture's frame is not searched for a person's outline unless its own face is found (0.53: 370 ms on
+     *  the owner's phone for each key of a pan). */
+    boolean wantPerson = true;
     /** wantFull: the full frame too (a key picture or a face refresh). */
     Result detect(Image img, int rotation, boolean mirror, long timeMs, boolean wantMask, boolean wantFull) {
         int sw = img.getWidth(), sh = img.getHeight();
@@ -67,7 +70,7 @@ final class Landmarks implements java.io.Closeable {
         java.util.concurrent.Future<?> seg = null;
         if (wantMask && wantFull && Nets.on) {                            // beside the face and body models, on threads of their own
             try { Nets.load(ctx.getAssets().open("teed.bin")); r.edges = Nets.start(r.full, r.fw, r.fh); } catch (Throwable e) { r.edges = null; }
-            seg = segThread.submit(() -> segment(r));
+            if (wantPerson) seg = segThread.submit(() -> segment(r));
         }
         FaceLandmarkerResult fr = face.detectForVideo(mp, ts);
         if (!fr.faceLandmarks().isEmpty()) {
@@ -86,8 +89,10 @@ final class Landmarks implements java.io.Closeable {
             r.body = new float[PuppetDraw.BODY * 2];
             for (int i = 0; i < PuppetDraw.BODY; i++) { NormalizedLandmark q = l.get(PuppetDraw.BODY_IDX[i]); r.body[2 * i] = q.x(); r.body[2 * i + 1] = q.y(); }
         }
+        if (wantMask && !wantPerson && r.face != null && wantFull && Nets.on) seg = segThread.submit(() -> segment(r));   // somebody after all
         if (seg != null) try { seg.get(); } catch (Exception e) { r.maskNote = "segmentation failed: " + e; }
-        if (wantMask && r.classes == null) { String n = r.maskNote; addMask(r, mp); if (seg != null) r.maskNote += " (" + n + ")"; }
+        if (wantMask && !wantPerson && r.face == null) r.maskNote = "room only";
+        else if (wantMask && r.classes == null) { String n = r.maskNote; addMask(r, mp); if (seg != null) r.maskNote += " (" + n + ")"; }
         r.rgba = rgba; r.ow = ow; r.oh = oh;                              // not a copy: the encoder uses it before the next frame (MainActivity calls cameraFrame, then encode)
         return r;
     }

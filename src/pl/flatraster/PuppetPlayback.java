@@ -103,10 +103,12 @@ final class PuppetPlayback implements java.io.Closeable {
         if (k < 0) return null;
         boolean sk = sketch;
         if (sk) {                                                             // Sketch: the washes cross-fade, the lines are drawn once (0.46.1)
-            Seg cur = segs.get(k), was = k > 0 && ms - cur.t < FADE_MS ? segs.get(k - 1) : null;
+            Seg cur = segs.get(k), was = k > 0 && ms - cur.t < FADE_MS ? segs.get(k - 1) : null; int fade = FADE_MS;
+            if (rich && was != null && (sketchKey(cur).person == null || sketchKey(was).person == null)) { fade = ROOM_FADE_MS; if (ms - cur.t >= fade) was = null; }
             float[][] p = pose(cur, ms), q = was != null ? pose(was, ms) : null;
+            if (rich && p[0] == null) p[0] = lastFace(cur, ms);
             outW = Sketch.outW(w, h); outH = Sketch.outH(w, h);
-            return Sketch.frame(sketchKey(cur), p[0], p[2], was != null ? sketchKey(was) : null, q != null ? q[2] : null, (int) (256 * (ms - cur.t) / FADE_MS),
+            return Sketch.frame(sketchKey(cur), p[0], p[2], was != null ? sketchKey(was) : null, q != null ? q[2] : null, (int) (256 * (ms - cur.t) / fade),
                     rich ? morph(cur, p, ms) : null, rich && was != null ? morph(was, q, ms) : null, w, h);
         }
         int[] now = render(segs.get(k), ms);
@@ -118,6 +120,17 @@ final class PuppetPlayback implements java.io.Closeable {
         }
         outW = w; outH = h;
         return now;
+    }
+
+    /** The cross-fade when a key shows the room only (0.53, a pan): over FADE_MS the room before and the present one, apart by the pan, showed as
+     *  double images most of the time (the owner's first 0.52 recording). */
+    static final int ROOM_FADE_MS = 160;
+
+    /** The face points last seen under this key, for a person whose face the model has lost (0.53): the key leaves the face to the FINE picture,
+     *  which needs points, so without them the head was a blank oval. Null when the key has no person or no face was seen. */
+    private float[] lastFace(Seg s, long ms) {
+        if (sketchKey(s).person == null || sketchKey(s).ref == null) return null;
+        float[] f = null; for (Pic p : s.pics) { if (p.t > ms) break; if (p.face != null) f = p.face; } return f != null ? f : sketchKey(s).ref;
     }
 
     static final int FINE_FADE_MS = 240;                                       // a new face comes in over this long
